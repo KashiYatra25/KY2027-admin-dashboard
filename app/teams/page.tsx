@@ -3,6 +3,8 @@
 import { useState, useEffect } from "react";
 import { SidebarProvider } from "@/hooks";
 import { AuthGuard, ManagerGuard } from "@/components/auth";
+import { meetsMinRole } from "@/lib/permissions";
+import { useAdminSession } from "@/lib/auth";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { Topbar } from "@/components/layout/Topbar";
 import { useTeams, type Team } from "@/lib/api/hooks";
@@ -80,12 +82,10 @@ function StatCard({ title, value, icon: Icon, iconClassName, isLoading }: StatCa
 // TABLE SKELETON
 // ═══════════════════════════════════════════════════════════════════
 
+// Rows only: the real toolbar stays mounted above it while loading.
 function TableSkeleton() {
   return (
     <>
-      <div className="flex items-center gap-4 px-4 py-4 border-b border-border/50">
-        <Skeleton className="h-9 w-[300px]" />
-      </div>
       <div className="p-4 space-y-4">
         {[...Array(5)].map((_, i) => (
           <div key={i} className="flex items-center gap-4 py-3">
@@ -272,6 +272,9 @@ function TeamDetailModal({ isOpen, onClose, team }: TeamDetailModalProps) {
 // ═══════════════════════════════════════════════════════════════════
 
 export default function TeamsPage() {
+  const { session } = useAdminSession();
+  // Hooks run before <ManagerGuard> renders; skip the guaranteed 403 for other roles
+  const canQuery = meetsMinRole(session?.role, "MANAGER");
   const [page, setPage] = useState(1);
   const [searchQuery, setSearchQuery] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
@@ -287,6 +290,7 @@ export default function TeamsPage() {
   }, [searchQuery]);
 
   const { teams, pagination, isLoading, isError, refetch } = useTeams({
+    enabled: canQuery,
     page,
     limit: 20,
     search: debouncedSearch,
@@ -410,13 +414,23 @@ export default function TeamsPage() {
                 {/* Table */}
                 <Card>
                   <CardContent className="p-0">
+                    {/* Toolbar stays visible in loading/error/empty states so filters can always be reset */}
+                    <DataTableToolbar activeFiltersCount={activeFiltersCount} onResetFilters={handleResetFilters}>
+                      <DataTableSearch
+                        value={searchQuery}
+                        onChange={setSearchQuery}
+                        placeholder="Search by team name or ID..."
+                        maxLength={50}
+                      />
+                    </DataTableToolbar>
+
                     {isLoading ? (
                       <TableSkeleton />
                     ) : isError ? (
                       <DataTableEmpty
                         icon={<XCircle className="w-8 h-8 text-red-500" />}
                         title="Failed to load teams"
-                        description="There was an error fetching the data. Please try again."
+                        description="There was an error fetching the data. Adjust or reset the filters, or try again."
                         action={
                           <Button variant="outline" size="sm" onClick={() => refetch()} className="gap-2">
                             <RefreshCw className="w-4 h-4" />
@@ -432,15 +446,6 @@ export default function TeamsPage() {
                       />
                     ) : (
                       <>
-                        {/* Toolbar */}
-                        <DataTableToolbar activeFiltersCount={activeFiltersCount} onResetFilters={handleResetFilters}>
-                          <DataTableSearch
-                            value={searchQuery}
-                            onChange={setSearchQuery}
-                            placeholder="Search by team name or ID..."
-                          />
-                        </DataTableToolbar>
-
                         {/* Table content */}
                         {teams.length === 0 ? (
                           <DataTableEmpty

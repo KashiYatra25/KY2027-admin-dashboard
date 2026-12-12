@@ -1,8 +1,10 @@
 "use client";
 
 import { useCallback } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useApiQuery, useApiMutation } from "wire-axon/hooks";
 import { BACKEND_URL, sharedFeatureConfig } from "@/lib/api/constants";
+import { invalidateQueryKeys, shouldRetryQuery } from "@/lib/api/helper/functions/query.functions";
 import { InviteAdminSchema } from "@/lib/api/utils/admin.schema";
 import { SuccessToast, ErrorToast } from "@/components/ui/toasts";
 import type {
@@ -21,7 +23,14 @@ import type {
  * Uses wire-axon `useApiQuery` so the request flows through the
  * admin `RefreshTokenStrategy` (access token attach + auto 401 refresh).
  */
-export function useAdminUsers() {
+interface UseAdminUsersOptions {
+  /** If false, skips the request (e.g. OPERATOR, who gets 403 from this endpoint). */
+  enabled?: boolean;
+}
+
+export function useAdminUsers(options?: UseAdminUsersOptions) {
+  const enabled = options?.enabled ?? true;
+
   const { data, isLoading, isError, error, refetch } =
     useApiQuery<AdminUsersResponse>({
       queryKey: ["admin-users"],
@@ -29,14 +38,10 @@ export function useAdminUsers() {
       baseURL: BACKEND_URL,
       featureConfig: sharedFeatureConfig,
       queryOptions: {
+        enabled,
         staleTime: 1000 * 60 * 5, // 5 minutes - data considered fresh
         gcTime: 1000 * 60 * 30, // 30 minutes - cache garbage collection
-        retry: (failureCount, error: any) => {
-          // Don't retry on auth errors (401, 403) or rate limiting (429)
-          const status = error?.response?.status ?? error?.status;
-          if (status === 401 || status === 403 || status === 429) return false;
-          return failureCount < 3;
-        },
+        retry: shouldRetryQuery,
       },
     });
 
@@ -46,7 +51,7 @@ export function useAdminUsers() {
 
   return {
     admins,
-    isLoading,
+    isLoading: enabled ? isLoading : false,
     isError,
     error,
     refetch: refetchAdmins,
@@ -62,6 +67,7 @@ interface UseInviteAdminOptions {
 }
 
 export function useInviteAdmin(options?: UseInviteAdminOptions) {
+  const queryClient = useQueryClient();
   const { mutate, isPending, isSuccess, isError, error, reset } =
     useApiMutation<InviteAdminResponse>({
       url: "/admin/convert-to-admin",
@@ -69,7 +75,6 @@ export function useInviteAdmin(options?: UseInviteAdminOptions) {
       baseURL: BACKEND_URL,
       featureConfig: sharedFeatureConfig,
       bodyValidator: { bodySchema: InviteAdminSchema },
-      invalidateQueryName: "admin-users",
       toastConfig: {
         successConfig: {
           customToast: options?.successToast ?? (
@@ -88,11 +93,10 @@ export function useInviteAdmin(options?: UseInviteAdminOptions) {
           ),
         },
       },
-      mutationOptions: { 
-        retry: (failureCount, error: any) => {
-          const status = error?.response?.status ?? error?.status;
-          if (status === 401 || status === 403 || status === 429) return false;
-          return failureCount < 3;
+      mutationOptions: {
+        retry: false,
+        onSuccess: () => {
+          void invalidateQueryKeys(queryClient, ["admin-users", "all-users"]);
         },
       },
     });

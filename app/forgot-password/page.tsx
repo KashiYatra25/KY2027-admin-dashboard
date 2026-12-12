@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useMutation } from "@tanstack/react-query";
 import axios from "axios";
 import { BACKEND_URL, API_TIMEOUT } from "@/lib/api/constants";
+import { extractErrorMessage } from "@/lib/api/helper/functions/error.functions";
 import { toast } from "sonner";
 import { SuccessToast, ErrorToast } from "@/components/ui/toasts";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -38,6 +39,7 @@ export default function ForgotPasswordPage() {
 
   const { mutate: sendResetLink, isPending } = useMutation({
     mutationFn: forgotPasswordApi,
+    retry: false, // Never retry mutations
     onSuccess: () => {
       setIsSubmitted(true);
       toast.custom(() => (
@@ -47,8 +49,8 @@ export default function ForgotPasswordPage() {
         />
       ), { duration: 4000 });
     },
-    onError: (error: any) => {
-      const message = error?.response?.data?.info || "Something went wrong. Please try again.";
+    onError: (error: unknown) => {
+      const message = extractErrorMessage(error, "Something went wrong. Please try again.");
       toast.custom(() => (
         <ErrorToast 
           title="Request failed" 
@@ -104,7 +106,7 @@ export default function ForgotPasswordPage() {
                     <CheckCircle2 className="h-6 w-6 text-emerald-500" />
                   </div>
                   <p className="text-sm text-muted-foreground">
-                    If <strong className="text-foreground">{email}</strong> is registered, you'll receive an email with instructions to reset your password.
+                    If <strong className="text-foreground">{email}</strong> is registered, you&apos;ll receive an email with instructions to reset your password.
                   </p>
                   <p className="text-xs text-muted-foreground mt-3">
                     The link will expire in 10 minutes.

@@ -10,6 +10,8 @@ interface DataTableSearchProps {
   onChange: (value: string) => void;
   placeholder?: string;
   debounceMs?: number;
+  /** Max characters (match the backend's search length limit). */
+  maxLength?: number;
 }
 
 export function DataTableSearch({
@@ -17,13 +19,24 @@ export function DataTableSearch({
   onChange,
   placeholder = "Search...",
   debounceMs = 300,
+  maxLength,
 }: DataTableSearchProps) {
   const [localValue, setLocalValue] = useState(value);
+  const [prevValue, setPrevValue] = useState(value);
   const debounceRef = useRef<NodeJS.Timeout | null>(null);
 
-  useEffect(() => {
+  // Sync from the parent (e.g. "Reset filters") during render instead of in an effect
+  if (value !== prevValue) {
+    setPrevValue(value);
     setLocalValue(value);
-  }, [value]);
+  }
+
+  // Drop a pending debounced call on unmount
+  useEffect(() => {
+    return () => {
+      if (debounceRef.current) clearTimeout(debounceRef.current);
+    };
+  }, []);
 
   const handleChange = (newValue: string) => {
     setLocalValue(newValue);
@@ -38,6 +51,10 @@ export function DataTableSearch({
   };
 
   const handleClear = () => {
+    if (debounceRef.current) {
+      clearTimeout(debounceRef.current);
+      debounceRef.current = null;
+    }
     setLocalValue("");
     onChange("");
   };
@@ -50,6 +67,7 @@ export function DataTableSearch({
         value={localValue}
         onChange={(e) => handleChange(e.target.value)}
         placeholder={placeholder}
+        maxLength={maxLength}
         className="pl-9 pr-9 h-9 bg-muted/30 border-border/50 focus:bg-background transition-colors"
       />
       {localValue && (

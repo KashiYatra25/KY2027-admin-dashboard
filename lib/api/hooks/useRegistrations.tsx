@@ -3,6 +3,7 @@
 import { useCallback } from "react";
 import { useApiQuery } from "wire-axon/hooks";
 import { BACKEND_URL, sharedFeatureConfig } from "@/lib/api/constants";
+import { shouldRetryQuery } from "@/lib/api/helper/functions/query.functions";
 import type {
   Registration,
   RegistrationsResponse,
@@ -31,6 +32,8 @@ interface UseRegistrationsOptions {
   eventSlug?: string;
   status?: RegistrationStatus | RegistrationStatus[] | "";
   participationType?: ParticipationType | ParticipationType[] | "";
+  /** If false, skips the request (e.g. role not allowed to call /admin/registrations). */
+  enabled?: boolean;
 }
 
 /**
@@ -41,7 +44,7 @@ interface UseRegistrationsOptions {
  * admin `RefreshTokenStrategy` (access token attach + auto 401 refresh).
  */
 export function useRegistrations(options: UseRegistrationsOptions = {}) {
-  const { page = 1, limit = 20, eventSlug = "", status = "", participationType = "" } = options;
+  const { page = 1, limit = 20, eventSlug = "", status = "", participationType = "", enabled = true } = options;
 
   // Build query params
   const params = new URLSearchParams();
@@ -61,8 +64,8 @@ export function useRegistrations(options: UseRegistrationsOptions = {}) {
   }
 
   // Build query key with stringified arrays for proper caching
-  const statusKey = Array.isArray(status) ? status.sort().join(",") : status;
-  const typeKey = Array.isArray(participationType) ? participationType.sort().join(",") : participationType;
+  const statusKey = Array.isArray(status) ? [...status].sort().join(",") : status;
+  const typeKey = Array.isArray(participationType) ? [...participationType].sort().join(",") : participationType;
 
   const { data, isLoading, isError, error, refetch } =
     useApiQuery<RegistrationsResponse>({
@@ -71,13 +74,10 @@ export function useRegistrations(options: UseRegistrationsOptions = {}) {
       baseURL: BACKEND_URL,
       featureConfig: sharedFeatureConfig,
       queryOptions: {
+        enabled,
         staleTime: 1000 * 60 * 2, // 2 minutes - data considered fresh
         gcTime: 1000 * 60 * 15, // 15 minutes - cache garbage collection
-        retry: (failureCount, error: any) => {
-          const statusCode = error?.response?.status ?? error?.status;
-          if (statusCode === 401 || statusCode === 403 || statusCode === 429) return false;
-          return failureCount < 3;
-        },
+        retry: shouldRetryQuery,
       },
     });
 

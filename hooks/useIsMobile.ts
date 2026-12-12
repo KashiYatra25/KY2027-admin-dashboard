@@ -62,9 +62,13 @@ export const BREAKPOINTS = {
  * Hook to get current device type
  */
 export function useDeviceType() {
-  const isPhone = useIsMobile(BREAKPOINTS.sm);
-  const isTablet = useIsMobile(BREAKPOINTS.lg) && !useIsMobile(BREAKPOINTS.sm);
-  const isDesktop = !useIsMobile(BREAKPOINTS.lg);
+  // Call each hook unconditionally (rules-of-hooks), then derive
+  const isBelowSm = useIsMobile(BREAKPOINTS.sm);
+  const isBelowLg = useIsMobile(BREAKPOINTS.lg);
+
+  const isPhone = isBelowSm;
+  const isTablet = isBelowLg && !isBelowSm;
+  const isDesktop = !isBelowLg;
 
   return {
     isPhone,

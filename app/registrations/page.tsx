@@ -1,8 +1,10 @@
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
+import { useState } from "react";
 import { SidebarProvider } from "@/hooks";
 import { AuthGuard, ManagerGuard } from "@/components/auth";
+import { meetsMinRole } from "@/lib/permissions";
+import { useAdminSession } from "@/lib/auth";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { Topbar } from "@/components/layout/Topbar";
 import { useRegistrations, type Registration, type ParticipationType, type RegistrationStatus } from "@/lib/api/hooks";
@@ -13,7 +15,6 @@ import { Table, TableHeader, TableBody, TableHead, TableRow, TableCell } from "@
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Skeleton } from "@/components/ui/loader/Skeleton";
 import {
-  DataTableSearch,
   DataTableToolbar,
   DataTableEmpty,
   DataTableFilter,
@@ -29,7 +30,6 @@ import {
   X,
   User,
   Users2,
-  UserCheck,
   Clock,
   CheckCircle2,
   XOctagon,
@@ -85,14 +85,10 @@ function StatCard({ title, value, icon: Icon, iconClassName, isLoading }: StatCa
 // TABLE SKELETON
 // ═══════════════════════════════════════════════════════════════════
 
+// Rows only: the real toolbar stays mounted above it while loading.
 function TableSkeleton() {
   return (
     <>
-      <div className="flex items-center gap-4 px-4 py-4 border-b border-border/50">
-        <Skeleton className="h-9 w-[300px]" />
-        <Skeleton className="h-9 w-24" />
-        <Skeleton className="h-9 w-24" />
-      </div>
       <div className="p-4 space-y-4">
         {[...Array(5)].map((_, i) => (
           <div key={i} className="flex items-center gap-4 py-3">
@@ -332,6 +328,9 @@ function RegistrationDetailModal({ isOpen, onClose, registration }: Registration
 // ═══════════════════════════════════════════════════════════════════
 
 export default function RegistrationsPage() {
+  const { session } = useAdminSession();
+  // Hooks run before <ManagerGuard> renders; skip the guaranteed 403 for other roles
+  const canQuery = meetsMinRole(session?.role, "MANAGER");
   const [page, setPage] = useState(1);
   const [statusFilter, setStatusFilter] = useState<string[]>([]);
   const [typeFilter, setTypeFilter] = useState<string[]>([]);
@@ -339,6 +338,7 @@ export default function RegistrationsPage() {
 
   // Pass arrays directly to the hook for multi-select server-side filtering
   const { registrations, pagination, stats, isLoading, isError, refetch } = useRegistrations({
+    enabled: canQuery,
     page,
     limit: 20,
     status: statusFilter as RegistrationStatus[],
@@ -531,13 +531,29 @@ export default function RegistrationsPage() {
                 {/* Table */}
                 <Card>
                   <CardContent className="p-0">
+                    {/* Toolbar stays visible in loading/error/empty states so filters can always be reset */}
+                    <DataTableToolbar activeFiltersCount={activeFiltersCount} onResetFilters={handleResetFilters}>
+                      <DataTableFilter
+                        title="Status"
+                        options={statusFilterOptions}
+                        selectedValues={statusFilter}
+                        onChange={handleStatusFilterChange}
+                      />
+                      <DataTableFilter
+                        title="Type"
+                        options={typeFilterOptions}
+                        selectedValues={typeFilter}
+                        onChange={handleTypeFilterChange}
+                      />
+                    </DataTableToolbar>
+
                     {isLoading ? (
                       <TableSkeleton />
                     ) : isError ? (
                       <DataTableEmpty
                         icon={<XCircle className="w-8 h-8 text-red-500" />}
                         title="Failed to load registrations"
-                        description="There was an error fetching the data. Please try again."
+                        description="There was an error fetching the data. Adjust or reset the filters, or try again."
                         action={
                           <Button variant="outline" size="sm" onClick={() => refetch()} className="gap-2">
                             <RefreshCw className="w-4 h-4" />
@@ -553,22 +569,6 @@ export default function RegistrationsPage() {
                       />
                     ) : (
                       <>
-                        {/* Toolbar */}
-                        <DataTableToolbar activeFiltersCount={activeFiltersCount} onResetFilters={handleResetFilters}>
-                          <DataTableFilter
-                            title="Status"
-                            options={statusFilterOptions}
-                            selectedValues={statusFilter}
-                            onChange={handleStatusFilterChange}
-                          />
-                          <DataTableFilter
-                            title="Type"
-                            options={typeFilterOptions}
-                            selectedValues={typeFilter}
-                            onChange={handleTypeFilterChange}
-                          />
-                        </DataTableToolbar>
-
                         {/* Table content */}
                         {registrations.length === 0 ? (
                           <DataTableEmpty

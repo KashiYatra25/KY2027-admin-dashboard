@@ -3,6 +3,7 @@
 import { useState, useMemo } from "react";
 import { SidebarProvider } from "@/hooks";
 import { AuthGuard, ManagerGuard } from "@/components/auth";
+import { meetsMinRole } from "@/lib/permissions";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { Topbar } from "@/components/layout/Topbar";
 import { useAdminUsers, useInviteAdmin, useInvalidateUserCache, useChangeAdminRole, useDemoteAdminToUser } from "@/lib/api/hooks";
@@ -590,12 +591,15 @@ function ManageRoleModal({
 // ═══════════════════════════════════════════════════════════════════
 
 export default function AdminUsersPage() {
-  const { admins, isLoading, isError, refetch } = useAdminUsers();
+  const { session: currentAdmin } = useAdminSession();
+  // Hooks run before <ManagerGuard> renders; skip the guaranteed 403 for other roles
+  const { admins, isLoading, isError, refetch } = useAdminUsers({
+    enabled: meetsMinRole(currentAdmin?.role, "MANAGER"),
+  });
   const { inviteAdmin, isPending: isInviting } = useInviteAdmin();
   const { invalidateUserCache, isPending: isInvalidatingCache } = useInvalidateUserCache();
   const { changeAdminRole, isPending: isChangingRole } = useChangeAdminRole();
   const { demoteAdminToUser, isPending: isDemotingToUser } = useDemoteAdminToUser();
-  const { session: currentAdmin } = useAdminSession();
   const isMasterAdmin = currentAdmin?.role === "MASTER_ADMIN";
   const [showInviteModal, setShowInviteModal] = useState(false);
   const [manageRoleModal, setManageRoleModal] = useState<{
@@ -668,6 +672,13 @@ export default function AdminUsersPage() {
   const handleResetFilters = () => {
     setRoleFilter([]);
     resetAll();
+  };
+
+  // Role filter lives outside useTableState, so reset the page here
+  // (search changes already reset it inside the hook)
+  const handleRoleFilterChange = (selected: string[]) => {
+    setRoleFilter(selected);
+    setCurrentPage(1);
   };
 
   const canInvite = currentAdmin?.role === "MASTER_ADMIN" || currentAdmin?.role === "MANAGER";
@@ -852,7 +863,7 @@ export default function AdminUsersPage() {
                             title="Role"
                             options={roleFilterOptions}
                             selectedValues={roleFilter}
-                            onChange={setRoleFilter}
+                            onChange={handleRoleFilterChange}
                           />
                         )}
                       </DataTableToolbar>

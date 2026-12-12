@@ -1,6 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect } from "react";
+import { useForm, useWatch } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { z } from "zod";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -10,6 +13,25 @@ import { X, Loader2, CheckCircle, RefreshCw } from "lucide-react";
 import type { RegularUser } from "@/lib/api/hooks";
 
 // ═══════════════════════════════════════════════════════════════════
+// SCHEMA
+// ═══════════════════════════════════════════════════════════════════
+
+const MIN_CHARS = 10;
+
+// Backend: reason is optional, but if present must be >= 10 characters.
+const ReactivateFormSchema = z.object({
+  reason: z
+    .string()
+    .trim()
+    .refine(
+      (value) => value.length === 0 || value.length >= MIN_CHARS,
+      `Reason must be empty or at least ${MIN_CHARS} characters long`
+    ),
+});
+
+type ReactivateFormData = z.infer<typeof ReactivateFormSchema>;
+
+// ═══════════════════════════════════════════════════════════════════
 // REACTIVATE ACCOUNT MODAL
 // ═══════════════════════════════════════════════════════════════════
 
@@ -17,7 +39,8 @@ interface ReactivateAccountModalProps {
   isOpen: boolean;
   onClose: () => void;
   user: RegularUser | null;
-  onReactivate: (reason: string) => void;
+  /** `reason` is undefined when left empty. */
+  onReactivate: (reason?: string) => void;
   isPending: boolean;
 }
 
@@ -28,17 +51,36 @@ export function ReactivateAccountModal({
   onReactivate,
   isPending,
 }: ReactivateAccountModalProps) {
-  const [reason, setReason] = useState("");
+  const {
+    register,
+    handleSubmit,
+    control,
+    reset,
+    formState: { errors },
+  } = useForm<ReactivateFormData>({
+    resolver: zodResolver(ReactivateFormSchema),
+    defaultValues: { reason: "" },
+    mode: "onChange",
+  });
+
+  const reason = useWatch({ control, name: "reason" });
+  const trimmedLength = reason.trim().length;
+
+  // Reset form when modal closes (including after a successful reactivation)
+  useEffect(() => {
+    if (!isOpen) {
+      reset({ reason: "" });
+    }
+  }, [isOpen, reset]);
 
   if (!isOpen || !user) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    onReactivate(reason.trim() || "Account reactivated by admin");
+  const onSubmit = (data: ReactivateFormData) => {
+    onReactivate(data.reason || undefined);
   };
 
   const handleClose = () => {
-    setReason("");
+    reset({ reason: "" });
     onClose();
   };
 
@@ -68,12 +110,12 @@ export function ReactivateAccountModal({
             </div>
             <div>
               <CardTitle>Reactivate Account</CardTitle>
-              <CardDescription>Restore access to this user's account</CardDescription>
+              <CardDescription>Restore access to this user&apos;s account</CardDescription>
             </div>
           </div>
         </CardHeader>
         <CardContent>
-          <form onSubmit={handleSubmit} className="space-y-5">
+          <form onSubmit={handleSubmit(onSubmit)} className="space-y-5">
             {/* User info */}
             <div className="p-4 rounded-lg bg-muted/50 space-y-2">
               <div className="flex items-center justify-between">
@@ -117,12 +159,21 @@ export function ReactivateAccountModal({
               </Label>
               <Textarea
                 id="reason"
-                value={reason}
-                onChange={(e) => setReason(e.target.value)}
+                {...register("reason")}
                 placeholder="Optionally provide a reason for reactivating this account..."
-                className="min-h-[80px] resize-none"
+                className={`min-h-[80px] resize-none ${errors.reason ? "border-destructive" : ""}`}
                 disabled={isPending}
               />
+              {errors.reason ? (
+                <p className="text-xs text-destructive">{errors.reason.message}</p>
+              ) : (
+                trimmedLength > 0 &&
+                trimmedLength < MIN_CHARS && (
+                  <p className="text-xs text-muted-foreground">
+                    {MIN_CHARS - trimmedLength} more characters needed
+                  </p>
+                )
+              )}
             </div>
 
             <div className="flex gap-3 pt-2">
@@ -138,7 +189,7 @@ export function ReactivateAccountModal({
               <Button
                 type="submit"
                 className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white"
-                disabled={isPending}
+                disabled={isPending || !!errors.reason}
               >
                 {isPending ? (
                   <>

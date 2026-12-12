@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useMemo } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { toast } from "sonner";
 import axios from "axios";
@@ -101,20 +101,15 @@ export function useVerifyAdminCreds(options?: UseVerifyAdminCredsOptions) {
           />
         ));
       },
-      retry: 3, // Always use 3 retries
+      retry: false, // Never retry mutations (avoids duplicate side effects)
     });
 
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (error) {
-      setErrorMessage(
-        extractErrorMessage(error, "Failed to verify admin credentials")
-      );
-    } else {
-      setErrorMessage(null);
-    }
-  }, [error]);
+  // Derived from the mutation error (no extra state/effect needed)
+  const errorMessage = useMemo(
+    () =>
+      error ? extractErrorMessage(error, "Failed to verify admin credentials") : null,
+    [error]
+  );
 
   const verifyCredentials = (credentials: VerifyAdminCredsSchemaType) => {
     mutate(credentials);

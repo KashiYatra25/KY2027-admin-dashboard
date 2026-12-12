@@ -3,6 +3,8 @@
 import { useState, useCallback } from "react";
 import { SidebarProvider } from "@/hooks";
 import { AuthGuard, ManagerGuard } from "@/components/auth";
+import { meetsMinRole } from "@/lib/permissions";
+import { useAdminSession } from "@/lib/auth";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { Topbar } from "@/components/layout/Topbar";
 import {
@@ -98,14 +100,10 @@ function StatCard({ title, value, icon: Icon, iconClassName, isLoading, suffix }
 // TABLE SKELETON
 // ═══════════════════════════════════════════════════════════════════
 
+// Rows only: the real toolbar stays mounted above it while loading.
 function TableSkeleton() {
   return (
     <>
-      <div className="flex items-center gap-4 px-4 py-4 border-b border-border/50">
-        <Skeleton className="h-9 w-[300px]" />
-        <Skeleton className="h-9 w-24" />
-        <Skeleton className="h-9 w-24" />
-      </div>
       <div className="p-4 space-y-4">
         {[...Array(5)].map((_, i) => (
           <div key={i} className="flex items-center gap-4 py-3">
@@ -431,6 +429,9 @@ function CollegeBreakdownCard({ collegeBreakdown, isLoading }: CollegeBreakdownC
 // ═══════════════════════════════════════════════════════════════════
 
 export default function ZonalsPage() {
+  const { session } = useAdminSession();
+  // Hooks run before <ManagerGuard> renders; skip the guaranteed 403 for other roles
+  const canQuery = meetsMinRole(session?.role, "MANAGER");
   const [page, setPage] = useState(1);
   const [passTypeFilter, setPassTypeFilter] = useState<string[]>([]);
   const [paymentStatusFilter, setPaymentStatusFilter] = useState<string[]>([]);
@@ -439,6 +440,7 @@ export default function ZonalsPage() {
 
   // Pass arrays directly to the hook for multi-select server-side filtering
   const { registrations, pagination, stats, collegeBreakdown, isLoading, isError, refetch } = useZonalRegistrations({
+    enabled: canQuery,
     page,
     limit: 20,
     passType: passTypeFilter as ZonalPassType[],
@@ -670,13 +672,35 @@ export default function ZonalsPage() {
                   <div className="lg:col-span-3">
                     <Card>
                       <CardContent className="p-0">
+                        {/* Toolbar stays visible in loading/error/empty states so filters can always be reset */}
+                        <DataTableToolbar activeFiltersCount={activeFiltersCount + (searchQuery ? 1 : 0)} onResetFilters={handleResetFilters}>
+                          <DataTableSearch
+                            placeholder="Search by email, name, KY ID..."
+                            maxLength={100}
+                            value={searchQuery}
+                            onChange={handleSearch}
+                          />
+                          <DataTableFilter
+                            title="Pass Type"
+                            options={passTypeFilterOptions}
+                            selectedValues={passTypeFilter}
+                            onChange={handlePassTypeFilterChange}
+                          />
+                          <DataTableFilter
+                            title="Payment"
+                            options={paymentStatusFilterOptions}
+                            selectedValues={paymentStatusFilter}
+                            onChange={handlePaymentStatusFilterChange}
+                          />
+                        </DataTableToolbar>
+
                         {isLoading ? (
                           <TableSkeleton />
                         ) : isError ? (
                           <DataTableEmpty
                             icon={<XCircle className="w-8 h-8 text-red-500" />}
                             title="Failed to load zonal registrations"
-                            description="There was an error fetching the data. Please try again."
+                            description="There was an error fetching the data. Adjust or reset the filters, or try again."
                             action={
                               <Button variant="outline" size="sm" onClick={() => refetch()} className="gap-2">
                                 <RefreshCw className="w-4 h-4" />
@@ -692,27 +716,6 @@ export default function ZonalsPage() {
                           />
                         ) : (
                           <>
-                            {/* Toolbar */}
-                            <DataTableToolbar activeFiltersCount={activeFiltersCount + (searchQuery ? 1 : 0)} onResetFilters={handleResetFilters}>
-                              <DataTableSearch
-                                placeholder="Search by email, name, KY ID..."
-                                value={searchQuery}
-                                onChange={handleSearch}
-                              />
-                              <DataTableFilter
-                                title="Pass Type"
-                                options={passTypeFilterOptions}
-                                selectedValues={passTypeFilter}
-                                onChange={handlePassTypeFilterChange}
-                              />
-                              <DataTableFilter
-                                title="Payment"
-                                options={paymentStatusFilterOptions}
-                                selectedValues={paymentStatusFilter}
-                                onChange={handlePaymentStatusFilterChange}
-                              />
-                            </DataTableToolbar>
-
                             {/* Table content */}
                             {registrations.length === 0 ? (
                               <DataTableEmpty

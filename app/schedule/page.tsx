@@ -3,19 +3,20 @@
 import { useState } from "react";
 import { SidebarProvider } from "@/hooks";
 import { AuthGuard, ManagerGuard } from "@/components/auth";
+import { meetsMinRole } from "@/lib/permissions";
+import { useAdminSession } from "@/lib/auth";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { Topbar } from "@/components/layout/Topbar";
 import {
   useVenues,
   useFestDays,
   useScheduleEntries,
-  useCreateVenue,
   type Venue,
   type FestDay,
   type ScheduleEntry,
 } from "@/lib/api/hooks";
 import { AddVenueModal, EditVenueModal, DeleteVenueModal, AddScheduleEntryModal, DeleteScheduleEntryModal, AddFestDayModal, EditFestDayModal, DeleteFestDayModal } from "@/components/modals";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableHeader, TableBody, TableHead, TableRow, TableCell } from "@/components/ui/table";
@@ -29,7 +30,6 @@ import {
   Plus,
   Pencil,
   Trash2,
-  Loader2,
   Building2,
   CalendarDays,
   ListTodo,
@@ -486,11 +486,12 @@ function ScheduleEntriesTab() {
 // ═══════════════════════════════════════════════════════════════════
 
 export default function SchedulePage() {
-  const { venues, isLoading: venuesLoading } = useVenues();
-  const { festDays, isLoading: festDaysLoading } = useFestDays();
-  const { entries, isLoading: entriesLoading } = useScheduleEntries();
-
-  const isLoading = venuesLoading || festDaysLoading || entriesLoading;
+  const { session } = useAdminSession();
+  // Hooks run before <ManagerGuard> renders; skip the guaranteed 403 for other roles
+  const canQuery = meetsMinRole(session?.role, "MANAGER");
+  const { venues, isLoading: venuesLoading } = useVenues({ enabled: canQuery });
+  const { festDays, isLoading: festDaysLoading } = useFestDays({ enabled: canQuery });
+  const { entries, isLoading: entriesLoading } = useScheduleEntries({ enabled: canQuery });
 
   return (
     <AuthGuard>

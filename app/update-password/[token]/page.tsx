@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useMutation } from "@tanstack/react-query";
 import axios from "axios";
 import { BACKEND_URL, API_TIMEOUT } from "@/lib/api/constants";
+import { extractErrorMessage } from "@/lib/api/helper/functions/error.functions";
 import { toast } from "sonner";
 import { SuccessToast, ErrorToast } from "@/components/ui/toasts";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -42,14 +43,15 @@ export default function UpdatePasswordPage() {
 
   const { mutate: resetPassword, isPending } = useMutation({
     mutationFn: resetPasswordApi,
+    retry: false, // Never retry mutations
     onSuccess: () => {
       setIsSuccess(true);
       toast.custom(() => (
         <SuccessToast title="Password reset!" description="You can now login with your new password" />
       ), { duration: 4000 });
     },
-    onError: (error: any) => {
-      const message = error?.response?.data?.info || "Failed to reset password";
+    onError: (error: unknown) => {
+      const message = extractErrorMessage(error, "Failed to reset password");
       toast.custom(() => (
         <ErrorToast title="Reset failed" description={message} />
       ), { duration: 4000 });
@@ -156,7 +158,7 @@ export default function UpdatePasswordPage() {
                   <Input id="confirmPassword" type={showPassword ? "text" : "password"} value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} placeholder="••••••••" className="pl-10" disabled={isPending} />
                 </div>
                 {confirmPassword && newPassword !== confirmPassword && (
-                  <p className="text-xs text-red-500">Passwords don't match</p>
+                  <p className="text-xs text-red-500">Passwords don&apos;t match</p>
                 )}
               </div>
 

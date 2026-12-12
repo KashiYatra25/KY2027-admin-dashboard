@@ -14,7 +14,8 @@ interface TogglePaidStatusModalProps {
   isOpen: boolean;
   onClose: () => void;
   user: RegularUser | null;
-  onConfirm: () => void;
+  /** Called with the desired paid status (the inverse of the currently displayed value). */
+  onConfirm: (isPaidUser: boolean) => void;
   isPending: boolean;
 }
 
@@ -176,7 +177,7 @@ export function TogglePaidStatusModal({
                   ? "bg-green-600 hover:bg-green-700 text-white"
                   : "bg-amber-600 hover:bg-amber-700 text-white"
               }`}
-              onClick={onConfirm}
+              onClick={() => onConfirm(newStatus)}
               disabled={isPending}
             >
               {isPending ? (

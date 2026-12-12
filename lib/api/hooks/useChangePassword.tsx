@@ -79,11 +79,7 @@ export function useChangePassword(options?: UseChangePasswordOptions) {
         },
       },
       mutationOptions: { 
-        retry: (failureCount, error: any) => {
-          const status = error?.response?.status ?? error?.status;
-          if (status === 401 || status === 403 || status === 429) return false;
-          return failureCount < 3;
-        },
+        retry: false,
       },
     });
 

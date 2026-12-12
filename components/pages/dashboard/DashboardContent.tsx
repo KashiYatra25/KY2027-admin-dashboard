@@ -191,8 +191,8 @@ export function DashboardContent() {
   const canViewCA = isMasterAdmin || isManager;
   const canViewAdminUsers = isMasterAdmin || isManager;
   
-  // Only fetch admin users if MASTER_ADMIN
-  const { admins, isLoading: isLoadingAdmins } = useAdminUsers();
+  // /get-admin-users is MASTER_ADMIN/MANAGER only; skip the guaranteed 403 for OPERATOR
+  const { admins, isLoading: isLoadingAdmins } = useAdminUsers({ enabled: canViewAdminUsers });
   
   // Only fetch CA applications if MASTER_ADMIN or MANAGER
   // For OPERATOR, the query is disabled to avoid 403 errors

@@ -1,7 +1,11 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useCallback, useSyncExternalStore } from "react";
+import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
+import { useForm, useWatch } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { z } from "zod";
 import { SidebarProvider } from "@/hooks";
 import { AuthGuard } from "@/components/auth";
 import { Sidebar } from "@/components/layout/Sidebar";
@@ -14,8 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
-import { toast } from "sonner";
-import { ErrorToast } from "@/components/ui/toasts";
+import { SuccessToast } from "@/components/ui/toasts";
 import {
   User,
   Mail,
@@ -124,59 +127,91 @@ function PasswordRequirements({ password }: { password: string }) {
 // Main Page
 // ─────────────────────────────────────────────────────────────────
 
+const PASSWORD_COMPLEXITY = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/;
+
+const ChangePasswordFormSchema = z
+  .object({
+    currentPassword: z.string().min(1, "Current password is required"),
+    newPassword: z
+      .string()
+      .min(8, "Password must be at least 8 characters")
+      .max(128, "Password must not exceed 128 characters")
+      .regex(
+        PASSWORD_COMPLEXITY,
+        "Password must contain at least one uppercase letter, one lowercase letter, and one number"
+      ),
+    confirmPassword: z.string().min(1, "Please confirm your new password"),
+  })
+  .refine((data) => data.newPassword === data.confirmPassword, {
+    message: "Passwords don't match",
+    path: ["confirmPassword"],
+  });
+
+type ChangePasswordFormData = z.infer<typeof ChangePasswordFormSchema>;
+
+// Client-only flag without a setState-in-effect (avoids theme hydration mismatch)
+const subscribeNoop = () => () => {};
+const getClientSnapshot = () => true;
+const getServerSnapshot = () => false;
+
 export default function SettingsPage() {
-  const { session } = useAdminSession();
+  const router = useRouter();
+  const { session, clearSession } = useAdminSession();
   const { theme, setTheme } = useTheme();
-  const { changePassword, isPending: isChangingPassword, isSuccess: isPasswordChanged, reset: resetPasswordState } = useChangePassword();
+  const { changePassword, isPending: isChangingPassword } = useChangePassword({
+    successToast: (
+      <SuccessToast
+        title="Password changed"
+        description="All sessions were signed out. Please log in again with your new password."
+      />
+    ),
+  });
   const { invalidateCaches, isPending: isInvalidatingCaches } = useInvalidateCaches();
 
   const isMasterAdmin = session?.role === "MASTER_ADMIN";
 
-  const [mounted, setMounted] = useState(false);
-  const [currentPassword, setCurrentPassword] = useState("");
-  const [newPassword, setNewPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
+  const mounted = useSyncExternalStore(subscribeNoop, getClientSnapshot, getServerSnapshot);
   const [showCurrentPassword, setShowCurrentPassword] = useState(false);
   const [showNewPassword, setShowNewPassword] = useState(false);
 
-  useEffect(() => setMounted(true), []);
+  const {
+    register,
+    handleSubmit,
+    control,
+    reset,
+    formState: { errors, isValid },
+  } = useForm<ChangePasswordFormData>({
+    resolver: zodResolver(ChangePasswordFormSchema),
+    mode: "onChange",
+    defaultValues: {
+      currentPassword: "",
+      newPassword: "",
+      confirmPassword: "",
+    },
+  });
 
-  useEffect(() => {
-    if (isPasswordChanged) {
-      setCurrentPassword("");
-      setNewPassword("");
-      setConfirmPassword("");
-      const timer = setTimeout(() => resetPasswordState(), 3000);
-      return () => clearTimeout(timer);
-    }
-  }, [isPasswordChanged, resetPasswordState]);
+  const newPassword = useWatch({ control, name: "newPassword" });
+  const confirmPassword = useWatch({ control, name: "confirmPassword" });
 
-  const handleChangePassword = (e: React.FormEvent) => {
-    e.preventDefault();
+  const onChangePassword = useCallback(
+    (data: ChangePasswordFormData) => {
+      changePassword(
+        { currentPassword: data.currentPassword, newPassword: data.newPassword },
+        {
+          onSuccess: () => {
+            // Backend revokes every session on password change, so the
+            // current access/refresh tokens are dead. Clear and re-login.
+            reset();
+            clearSession();
+            router.replace("/login");
+          },
+        }
+      );
+    },
+    [changePassword, reset, clearSession, router]
+  );
 
-    if (!currentPassword || !newPassword || !confirmPassword) {
-      toast.custom(() => <ErrorToast title="Missing fields" description="Please fill in all password fields" />, { duration: 4000 });
-      return;
-    }
-
-    if (newPassword !== confirmPassword) {
-      toast.custom(() => <ErrorToast title="Passwords don't match" description="New password and confirmation must match" />, { duration: 4000 });
-      return;
-    }
-
-    if (newPassword.length < 8 || !/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/.test(newPassword)) {
-      toast.custom(() => <ErrorToast title="Invalid password" description="Password must meet all requirements" />, { duration: 4000 });
-      return;
-    }
-
-    changePassword({ currentPassword, newPassword });
-  };
-
-  const isPasswordFormValid =
-    currentPassword.length > 0 &&
-    newPassword.length >= 8 &&
-    /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/.test(newPassword) &&
-    newPassword === confirmPassword;
+  const isPasswordFormValid = isValid;
 
   const roleDisplay = session?.role?.replace("_", " ") ?? "Unknown";
 
@@ -286,7 +321,7 @@ export default function SettingsPage() {
                       <CardDescription className="text-xs">Update your password to keep your account secure</CardDescription>
                     </CardHeader>
                     <CardContent>
-                      <form onSubmit={handleChangePassword} className="space-y-4">
+                      <form onSubmit={handleSubmit(onChangePassword)} className="space-y-4">
                         {/* Current Password */}
                         <div className="space-y-2">
                           <Label htmlFor="currentPassword" className="text-xs">Current Password</Label>
@@ -297,8 +332,8 @@ export default function SettingsPage() {
                             <Input
                               id="currentPassword"
                               type={showCurrentPassword ? "text" : "password"}
-                              value={currentPassword}
-                              onChange={(e) => setCurrentPassword(e.target.value)}
+                              autoComplete="current-password"
+                              {...register("currentPassword")}
                               placeholder="Enter current password"
                               className="pl-10 pr-10 h-10"
                               disabled={isChangingPassword}
@@ -312,6 +347,9 @@ export default function SettingsPage() {
                               {showCurrentPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                             </button>
                           </div>
+                          {errors.currentPassword && (
+                            <p className="text-xs text-red-500">{errors.currentPassword.message}</p>
+                          )}
                         </div>
 
                         {/* New Password */}
@@ -324,8 +362,8 @@ export default function SettingsPage() {
                             <Input
                               id="newPassword"
                               type={showNewPassword ? "text" : "password"}
-                              value={newPassword}
-                              onChange={(e) => setNewPassword(e.target.value)}
+                              autoComplete="new-password"
+                              {...register("newPassword")}
                               placeholder="Enter new password"
                               className="pl-10 pr-10 h-10"
                               disabled={isChangingPassword}
@@ -340,6 +378,9 @@ export default function SettingsPage() {
                             </button>
                           </div>
                           <PasswordRequirements password={newPassword} />
+                          {errors.newPassword && newPassword.length > 128 && (
+                            <p className="text-xs text-red-500">{errors.newPassword.message}</p>
+                          )}
                         </div>
 
                         {/* Confirm Password */}
@@ -352,15 +393,15 @@ export default function SettingsPage() {
                             <Input
                               id="confirmPassword"
                               type={showNewPassword ? "text" : "password"}
-                              value={confirmPassword}
-                              onChange={(e) => setConfirmPassword(e.target.value)}
+                              autoComplete="new-password"
+                              {...register("confirmPassword")}
                               placeholder="Confirm new password"
                               className="pl-10 h-10"
                               disabled={isChangingPassword}
                             />
                           </div>
                           {confirmPassword && newPassword !== confirmPassword && (
-                            <p className="text-xs text-red-500">Passwords don't match</p>
+                            <p className="text-xs text-red-500">Passwords don&apos;t match</p>
                           )}
                           {confirmPassword && newPassword === confirmPassword && newPassword.length >= 8 && (
                             <p className="text-xs text-emerald-500 flex items-center gap-1">

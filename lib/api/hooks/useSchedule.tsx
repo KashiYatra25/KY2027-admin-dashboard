@@ -3,6 +3,7 @@
 import { useCallback } from "react";
 import { useApiQuery, useApiMutation } from "wire-axon/hooks";
 import { BACKEND_URL, sharedFeatureConfig } from "@/lib/api/constants";
+import { shouldRetryQuery } from "@/lib/api/helper/functions/query.functions";
 import { SuccessToast, ErrorToast } from "@/components/ui/toasts";
 import { z } from "zod";
 
@@ -150,24 +151,27 @@ export const UpdateScheduleEntrySchema = z.object({
   sortOrder: z.number().int().optional(),
 });
 
+interface ScheduleQueryOptions {
+  /** If false, skips the request (e.g. role not allowed to call schedule admin routes). */
+  enabled?: boolean;
+}
+
 // ═══════════════════════════════════════════════════════════════════
 // VENUE HOOKS
 // ═══════════════════════════════════════════════════════════════════
 
-export function useVenues() {
+export function useVenues(options?: ScheduleQueryOptions) {
+  const enabled = options?.enabled ?? true;
   const { data, isLoading, isError, error, refetch } = useApiQuery<VenuesResponse>({
     queryKey: ["admin-venues"],
     url: "/admin/schedule/venues",
     baseURL: BACKEND_URL,
     featureConfig: sharedFeatureConfig,
     queryOptions: {
+      enabled,
       staleTime: 1000 * 60 * 5,
       gcTime: 1000 * 60 * 30,
-      retry: (failureCount, error: any) => {
-        const status = error?.response?.status ?? error?.status;
-        if (status === 401 || status === 403 || status === 429) return false;
-        return failureCount < 3;
-      },
+      retry: shouldRetryQuery,
     },
   });
 
@@ -196,11 +200,7 @@ export function useCreateVenue() {
       errorConfig: { customToast: <ErrorToast title="Failed to create venue" description="Please check the details and try again" /> },
     },
     mutationOptions: { 
-      retry: (failureCount, error: any) => {
-        const status = error?.response?.status ?? error?.status;
-        if (status === 401 || status === 403 || status === 429) return false;
-        return failureCount < 3;
-      },
+      retry: false,
     },
   });
 
@@ -225,11 +225,7 @@ export function useUpdateVenue(venueId: string) {
       errorConfig: { customToast: <ErrorToast title="Failed to update venue" description="Please try again" /> },
     },
     mutationOptions: { 
-      retry: (failureCount, error: any) => {
-        const status = error?.response?.status ?? error?.status;
-        if (status === 401 || status === 403 || status === 429) return false;
-        return failureCount < 3;
-      },
+      retry: false,
     },
   });
 
@@ -254,11 +250,7 @@ export function useDeleteVenue(venueId: string) {
       errorConfig: { customToast: <ErrorToast title="Failed to delete venue" description="Please try again" /> },
     },
     mutationOptions: { 
-      retry: (failureCount, error: any) => {
-        const status = error?.response?.status ?? error?.status;
-        if (status === 401 || status === 403 || status === 429) return false;
-        return failureCount < 3;
-      },
+      retry: false,
     },
   });
 
@@ -274,20 +266,18 @@ export function useDeleteVenue(venueId: string) {
 // FEST DAY HOOKS
 // ═══════════════════════════════════════════════════════════════════
 
-export function useFestDays() {
+export function useFestDays(options?: ScheduleQueryOptions) {
+  const enabled = options?.enabled ?? true;
   const { data, isLoading, isError, error, refetch } = useApiQuery<FestDaysResponse>({
     queryKey: ["admin-fest-days"],
     url: "/admin/schedule/fest-days",
     baseURL: BACKEND_URL,
     featureConfig: sharedFeatureConfig,
     queryOptions: {
+      enabled,
       staleTime: 1000 * 60 * 5,
       gcTime: 1000 * 60 * 30,
-      retry: (failureCount, error: any) => {
-        const status = error?.response?.status ?? error?.status;
-        if (status === 401 || status === 403 || status === 429) return false;
-        return failureCount < 3;
-      },
+      retry: shouldRetryQuery,
     },
   });
 
@@ -316,11 +306,7 @@ export function useCreateFestDay() {
       errorConfig: { customToast: <ErrorToast title="Failed to create fest day" description="Please check the details and try again" /> },
     },
     mutationOptions: { 
-      retry: (failureCount, error: any) => {
-        const status = error?.response?.status ?? error?.status;
-        if (status === 401 || status === 403 || status === 429) return false;
-        return failureCount < 3;
-      },
+      retry: false,
     },
   });
 
@@ -345,11 +331,7 @@ export function useUpdateFestDay(festDayId: string) {
       errorConfig: { customToast: <ErrorToast title="Failed to update fest day" description="Please try again" /> },
     },
     mutationOptions: { 
-      retry: (failureCount, error: any) => {
-        const status = error?.response?.status ?? error?.status;
-        if (status === 401 || status === 403 || status === 429) return false;
-        return failureCount < 3;
-      },
+      retry: false,
     },
   });
 
@@ -374,11 +356,7 @@ export function useDeleteFestDay(festDayId: string) {
       errorConfig: { customToast: <ErrorToast title="Failed to delete fest day" description="Please try again" /> },
     },
     mutationOptions: { 
-      retry: (failureCount, error: any) => {
-        const status = error?.response?.status ?? error?.status;
-        if (status === 401 || status === 403 || status === 429) return false;
-        return failureCount < 3;
-      },
+      retry: false,
     },
   });
 
@@ -394,20 +372,18 @@ export function useDeleteFestDay(festDayId: string) {
 // SCHEDULE ENTRY HOOKS
 // ═══════════════════════════════════════════════════════════════════
 
-export function useScheduleEntries() {
+export function useScheduleEntries(options?: ScheduleQueryOptions) {
+  const enabled = options?.enabled ?? true;
   const { data, isLoading, isError, error, refetch } = useApiQuery<ScheduleEntriesResponse>({
     queryKey: ["admin-schedule-entries"],
     url: "/admin/schedule/entries",
     baseURL: BACKEND_URL,
     featureConfig: sharedFeatureConfig,
     queryOptions: {
+      enabled,
       staleTime: 1000 * 60 * 5,
       gcTime: 1000 * 60 * 30,
-      retry: (failureCount, error: any) => {
-        const status = error?.response?.status ?? error?.status;
-        if (status === 401 || status === 403 || status === 429) return false;
-        return failureCount < 3;
-      },
+      retry: shouldRetryQuery,
     },
   });
 
@@ -436,11 +412,7 @@ export function useCreateScheduleEntry() {
       errorConfig: { customToast: <ErrorToast title="Failed to create schedule entry" description="Please check the details and try again" /> },
     },
     mutationOptions: { 
-      retry: (failureCount, error: any) => {
-        const status = error?.response?.status ?? error?.status;
-        if (status === 401 || status === 403 || status === 429) return false;
-        return failureCount < 3;
-      },
+      retry: false,
     },
   });
 
@@ -465,11 +437,7 @@ export function useUpdateScheduleEntry(entryId: string) {
       errorConfig: { customToast: <ErrorToast title="Failed to update schedule entry" description="Please try again" /> },
     },
     mutationOptions: { 
-      retry: (failureCount, error: any) => {
-        const status = error?.response?.status ?? error?.status;
-        if (status === 401 || status === 403 || status === 429) return false;
-        return failureCount < 3;
-      },
+      retry: false,
     },
   });
 
@@ -494,11 +462,7 @@ export function useDeleteScheduleEntry(entryId: string) {
       errorConfig: { customToast: <ErrorToast title="Failed to delete schedule entry" description="Please try again" /> },
     },
     mutationOptions: { 
-      retry: (failureCount, error: any) => {
-        const status = error?.response?.status ?? error?.status;
-        if (status === 401 || status === 403 || status === 429) return false;
-        return failureCount < 3;
-      },
+      retry: false,
     },
   });
 

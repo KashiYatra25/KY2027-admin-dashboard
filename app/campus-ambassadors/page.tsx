@@ -3,6 +3,8 @@
 import { useState, useMemo } from "react";
 import { SidebarProvider } from "@/hooks";
 import { AuthGuard, ManagerGuard } from "@/components/auth";
+import { meetsMinRole } from "@/lib/permissions";
+import { useAdminSession } from "@/lib/auth";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { Topbar } from "@/components/layout/Topbar";
 import { useCAApplications, useApproveCA, useUpdateCAStatus } from "@/lib/api/hooks";
@@ -21,7 +23,6 @@ import {
   DataTableToolbar,
   DataTableEmpty,
   useTableState,
-  type SortDirection,
 } from "@/components/ui/data-table";
 import {
   Check,
@@ -150,7 +151,10 @@ type ExtendedCAApplication = CAApplication & {
 // ═══════════════════════════════════════════════════════════════════
 
 export default function CAApplicationsPage() {
-  const { applications, isLoading, isError, refetch } = useCAApplications();
+  const { session } = useAdminSession();
+  // Hooks run before <ManagerGuard> renders; skip the guaranteed 403 for other roles
+  const canQuery = meetsMinRole(session?.role, "MANAGER");
+  const { applications, isLoading, isError, refetch } = useCAApplications({ enabled: canQuery });
   const { approveCA, isPending: isApproving } = useApproveCA();
   const { updateCAStatus, isPending: isUpdating } = useUpdateCAStatus();
   const [processingId, setProcessingId] = useState<string | null>(null);
@@ -232,6 +236,13 @@ export default function CAApplicationsPage() {
     resetAll();
   };
 
+  // Status filter lives outside useTableState, so reset the page here
+  // (search changes already reset it inside the hook)
+  const handleStatusFilterChange = (selected: string[]) => {
+    setStatusFilter(selected);
+    setCurrentPage(1);
+  };
+
   const handleApprove = (applicationId: string) => {
     setProcessingId(applicationId);
     approveCA({ applicationId, action: "ACCEPTED" }, { onSettled: () => setProcessingId(null) });
@@ -260,9 +271,12 @@ export default function CAApplicationsPage() {
         rejectionReason: reason,
       },
       {
+        // Close only on success so the typed reason survives a failed request
+        onSuccess: () => {
+          setRejectionModal({ isOpen: false, applicationId: null, applicantName: null });
+        },
         onSettled: () => {
           setProcessingId(null);
-          setRejectionModal({ isOpen: false, applicationId: null, applicantName: null });
         },
       }
     );
@@ -491,7 +505,7 @@ export default function CAApplicationsPage() {
                           title="Status"
                           options={statusFilterOptions}
                           selectedValues={statusFilter}
-                          onChange={setStatusFilter}
+                          onChange={handleStatusFilterChange}
                         />
                       </DataTableToolbar>
 

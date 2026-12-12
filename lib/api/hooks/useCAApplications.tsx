@@ -3,6 +3,7 @@
 import { useCallback } from "react";
 import { useApiQuery, useApiMutation } from "wire-axon/hooks";
 import { BACKEND_URL, sharedFeatureConfig } from "@/lib/api/constants";
+import { shouldRetryQuery } from "@/lib/api/helper/functions/query.functions";
 import { ApproveCASchema, UpdateCAStatusSchema } from "@/lib/api/utils/ca.schema";
 import { SuccessToast, ErrorToast } from "@/components/ui/toasts";
 import type {
@@ -41,12 +42,7 @@ export function useCAApplications(options?: UseCAApplicationsOptions) {
         enabled, // Skip query when disabled
         staleTime: 1000 * 60 * 5, // 5 minutes - data considered fresh
         gcTime: 1000 * 60 * 30, // 30 minutes - cache garbage collection
-        retry: (failureCount, error: any) => {
-          // Don't retry on auth errors (401, 403) or rate limiting (429)
-          const status = error?.response?.status ?? error?.status;
-          if (status === 401 || status === 403 || status === 429) return false;
-          return failureCount < 3;
-        },
+        retry: shouldRetryQuery,
       },
     });
 
@@ -99,11 +95,7 @@ export function useApproveCA(options?: UseApproveCAOptions) {
         },
       },
       mutationOptions: { 
-        retry: (failureCount, error: any) => {
-          const status = error?.response?.status ?? error?.status;
-          if (status === 401 || status === 403 || status === 429) return false;
-          return failureCount < 3;
-        },
+        retry: false,
       },
     });
 
@@ -159,11 +151,7 @@ export function useUpdateCAStatus(options?: UseUpdateCAStatusOptions) {
         },
       },
       mutationOptions: { 
-        retry: (failureCount, error: any) => {
-          const status = error?.response?.status ?? error?.status;
-          if (status === 401 || status === 403 || status === 429) return false;
-          return failureCount < 3;
-        },
+        retry: false,
       },
     });
 

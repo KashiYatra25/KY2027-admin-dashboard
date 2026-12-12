@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
-import { useForm } from "react-hook-form";
+import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import {
@@ -17,6 +17,7 @@ import { Label } from "@/components/ui/label";
 import { Loader2, Calendar } from "lucide-react";
 import { useUpdateFestDay, type FestDay } from "@/lib/api/hooks";
 import { cn } from "cn";
+import { DATE_INPUT_PATTERN, dateInputToIso, isoToDateInput } from "@/lib/api/helper/functions/date.functions";
 
 // ═══════════════════════════════════════════════════════════════════
 // SCHEMA
@@ -24,13 +25,35 @@ import { cn } from "cn";
 
 const EditFestDayFormSchema = z.object({
   dayNumber: z.string().min(1, "Required").refine((val) => !isNaN(Number(val)) && Number(val) >= 1, "Must be >= 1"),
-  date: z.string().min(1, "Required"),
+  date: z.string().min(1, "Required").regex(DATE_INPUT_PATTERN, "Invalid date"),
   displayDate: z.string().min(1, "Required").max(20),
   name: z.string().max(50).optional(),
   active: z.boolean(),
 });
 
 type EditFestDayFormData = z.infer<typeof EditFestDayFormSchema>;
+
+// Compact checkbox toggle (module-level so it is not re-created each render)
+function Toggle({ label, checked, onChange }: { label: string; checked: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <label className="flex items-center gap-2 cursor-pointer select-none">
+      <div
+        className={cn(
+          "w-4 h-4 rounded border-2 flex items-center justify-center transition-colors",
+          checked ? "bg-primary border-primary" : "border-muted-foreground/40"
+        )}
+        onClick={() => onChange(!checked)}
+      >
+        {checked && (
+          <svg className="w-3 h-3 text-primary-foreground" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}>
+            <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+          </svg>
+        )}
+      </div>
+      <span className="text-sm">{label}</span>
+    </label>
+  );
+}
 
 // ═══════════════════════════════════════════════════════════════════
 // COMPONENT
@@ -49,7 +72,7 @@ export function EditFestDayModal({ open, onOpenChange, festDay }: EditFestDayMod
     register,
     handleSubmit,
     setValue,
-    watch,
+    control,
     reset: resetForm,
     formState: { errors },
   } = useForm<EditFestDayFormData>({
@@ -63,14 +86,14 @@ export function EditFestDayModal({ open, onOpenChange, festDay }: EditFestDayMod
     },
   });
 
-  const active = watch("active");
+  const active = useWatch({ control, name: "active" });
 
   // Populate form when festDay changes
   useEffect(() => {
     if (festDay && open) {
       resetForm({
         dayNumber: String(festDay.dayNumber),
-        date: festDay.date.split("T")[0], // Extract date part from ISO string
+        date: isoToDateInput(festDay.date), // "YYYY-MM-DD" for <input type="date">
         displayDate: festDay.displayDate,
         name: festDay.name || "",
         active: festDay.active,
@@ -94,32 +117,13 @@ export function EditFestDayModal({ open, onOpenChange, festDay }: EditFestDayMod
   const onSubmit = (data: EditFestDayFormData) => {
     updateFestDay({
       dayNumber: parseInt(data.dayNumber),
-      date: data.date,
+      // Backend accepts "YYYY-MM-DD" too, but always send full ISO (UTC midnight)
+      date: dateInputToIso(data.date),
       displayDate: data.displayDate,
       name: data.name || null,
       active: data.active,
     });
   };
-
-  // Compact checkbox toggle
-  const Toggle = ({ label, checked, onChange }: { label: string; checked: boolean; onChange: (v: boolean) => void }) => (
-    <label className="flex items-center gap-2 cursor-pointer select-none">
-      <div
-        className={cn(
-          "w-4 h-4 rounded border-2 flex items-center justify-center transition-colors",
-          checked ? "bg-primary border-primary" : "border-muted-foreground/40"
-        )}
-        onClick={() => onChange(!checked)}
-      >
-        {checked && (
-          <svg className="w-3 h-3 text-primary-foreground" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}>
-            <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
-          </svg>
-        )}
-      </div>
-      <span className="text-sm">{label}</span>
-    </label>
-  );
 
   if (!festDay) return null;
 

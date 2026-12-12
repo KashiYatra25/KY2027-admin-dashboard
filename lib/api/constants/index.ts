@@ -38,6 +38,9 @@ export const adminAuthStrategy = new RefreshTokenStrategy({
     adminTokenStorage.clearAccessToken();
     // Only redirect if in browser
     if (typeof window !== "undefined") {
+      // Not a React component (no router here); a full navigation also
+      // drops in-memory state from the expired session.
+      // eslint-disable-next-line @next/next/no-location-assign-relative-destination
       window.location.href = "/login";
     }
   },
@@ -64,4 +67,17 @@ export const sharedFeatureConfig = {
   withCredentials: true, // Send HttpOnly refresh token cookie
   auth: adminAuthStrategy,
   timeout: API_TIMEOUT, // 7 second timeout for all requests
+  // Disable wire-axon's transport-level RetryEngine (default: 3 retries on
+  // network errors/timeouts/408/429/5xx, including POSTs). Retries are owned
+  // by TanStack Query instead: queries use `shouldRetryQuery`, mutations use
+  // `retry: false`. 401 refresh is handled separately by `auth`.
+  retry: { maxRetries: 0 },
+};
+
+/**
+ * Feature config for public (unauthenticated) wire-axon calls.
+ * Only disables the transport-level RetryEngine.
+ */
+export const publicFeatureConfig = {
+  retry: { maxRetries: 0 },
 };

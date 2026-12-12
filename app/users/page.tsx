@@ -14,12 +14,10 @@ import { Badge } from "@/components/ui/badge";
 import { Table, TableHeader, TableBody, TableHead, TableRow, TableCell } from "@/components/ui/table";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/loader/Skeleton";
 import {
   DataTableSearch,
-  DataTablePagination,
   DataTableFilter,
   DataTableToolbar,
   DataTableEmpty,
@@ -100,14 +98,10 @@ function StatCard({ title, value, icon: Icon, iconClassName, isLoading }: StatCa
 // TABLE SKELETON
 // ═══════════════════════════════════════════════════════════════════
 
+// Rows only: the real toolbar stays mounted above it while loading.
 function TableSkeleton() {
   return (
     <>
-      <div className="flex items-center gap-4 px-4 py-4 border-b border-border/50">
-        <Skeleton className="h-9 w-[300px]" />
-        <Skeleton className="h-9 w-24" />
-        <Skeleton className="h-9 w-24" />
-      </div>
       <div className="p-4 space-y-4">
         {[...Array(5)].map((_, i) => (
           <div key={i} className="flex items-center gap-4 py-3">
@@ -318,15 +312,12 @@ export default function UsersPage() {
   const [reactivateModal, setReactivateModal] = useState<{ isOpen: boolean; user: RegularUser | null }>({ isOpen: false, user: null });
   const [togglePaidModal, setTogglePaidModal] = useState<{ isOpen: boolean; user: RegularUser | null }>({ isOpen: false, user: null });
 
-  // Handle sort toggle - reset page on change
+  // Handle sort toggle - reset page on change.
+  // Same column flips asc <-> desc (works for the default "createdAt" too);
+  // a new column starts ascending. "Reset" restores createdAt desc.
   const handleSort = (key: string) => {
     if (sortKey === key) {
-      if (sortDirection === "asc") {
-        setSortDirection("desc");
-      } else if (sortDirection === "desc") {
-        setSortKey("createdAt");
-        setSortDirection("desc");
-      }
+      setSortDirection(sortDirection === "asc" ? "desc" : "asc");
     } else {
       setSortKey(key);
       setSortDirection("asc");
@@ -395,11 +386,20 @@ export default function UsersPage() {
     { label: "Free Users", value: "free", icon: <User className="w-4 h-4 text-gray-500" />, count: stats.freeUsers },
   ];
 
+  // Any server-side filter/search in effect (used to pick the right empty state)
+  const hasActiveFilters =
+    !!searchQuery ||
+    !!debouncedSearch ||
+    isFromIITBhuFilter !== undefined ||
+    isPaidUserFilter !== undefined ||
+    isSuspendedFilter !== undefined ||
+    hasPhoneFilter !== undefined;
+
   const activeFiltersCount = 
     (searchQuery ? 1 : 0) + 
     (statusFilter.length > 0 ? 1 : 0) + 
     (paymentFilter.length > 0 ? 1 : 0) +
-    (sortKey && sortKey !== "createdAt" ? 1 : 0);
+    (sortKey !== "createdAt" || sortDirection !== "desc" ? 1 : 0);
 
   const handleResetFilters = () => {
     setIsFromIITBhuFilter(undefined);
@@ -433,7 +433,7 @@ export default function UsersPage() {
     });
   };
 
-  const handleReactivate = (reason: string) => {
+  const handleReactivate = (reason?: string) => {
     if (!reactivateModal.user) return;
     reactivateAccount(reactivateModal.user.email, reason, {
       onSuccess: () => { setReactivateModal({ isOpen: false, user: null }); refetch(); }
@@ -559,13 +559,34 @@ export default function UsersPage() {
                 {/* Table */}
                 <Card>
                   <CardContent className="p-0">
+                    {/* Toolbar */}
+                    <DataTableToolbar activeFiltersCount={activeFiltersCount} onResetFilters={handleResetFilters}>
+                      <DataTableSearch
+                        value={searchQuery}
+                        onChange={setSearchQuery}
+                        placeholder="Search by name, email, phone, or KY ID..."
+                      />
+                      <DataTableFilter
+                        title="Status"
+                        options={statusFilterOptions}
+                        selectedValues={statusFilter}
+                        onChange={handleStatusFilterChange}
+                      />
+                      <DataTableFilter
+                        title="Payment"
+                        options={paymentFilterOptions}
+                        selectedValues={paymentFilter}
+                        onChange={handlePaymentFilterChange}
+                      />
+                    </DataTableToolbar>
+
                     {isLoading ? (
                       <TableSkeleton />
                     ) : isError ? (
                       <DataTableEmpty
                         icon={<XCircle className="w-8 h-8 text-red-500" />}
                         title="Failed to load users"
-                        description="There was an error fetching the data. Please try again."
+                        description="There was an error fetching the data. Adjust or reset the filters, or try again."
                         action={
                           <Button variant="outline" size="sm" onClick={() => refetch()} className="gap-2">
                             <RefreshCw className="w-4 h-4" />
@@ -573,7 +594,7 @@ export default function UsersPage() {
                           </Button>
                         }
                       />
-                    ) : users.length === 0 && !debouncedSearch ? (
+                    ) : users.length === 0 && !hasActiveFilters ? (
                       <DataTableEmpty
                         icon={<Users2 className="w-8 h-8 text-muted-foreground" />}
                         title="No users yet"
@@ -581,27 +602,6 @@ export default function UsersPage() {
                       />
                     ) : (
                       <>
-                        {/* Toolbar */}
-                        <DataTableToolbar activeFiltersCount={activeFiltersCount} onResetFilters={handleResetFilters}>
-                          <DataTableSearch
-                            value={searchQuery}
-                            onChange={setSearchQuery}
-                            placeholder="Search by name, email, phone, or KY ID..."
-                          />
-                          <DataTableFilter
-                            title="Status"
-                            options={statusFilterOptions}
-                            selectedValues={statusFilter}
-                            onChange={handleStatusFilterChange}
-                          />
-                          <DataTableFilter
-                            title="Payment"
-                            options={paymentFilterOptions}
-                            selectedValues={paymentFilter}
-                            onChange={handlePaymentFilterChange}
-                          />
-                        </DataTableToolbar>
-
                         {/* Table content */}
                         {users.length === 0 ? (
                           <DataTableEmpty
@@ -638,13 +638,8 @@ export default function UsersPage() {
                                     />
                                   </TableHead>
                                   <TableHead className="hidden lg:table-cell min-w-[140px]">
-                                    <DataTableColumnHeader
-                                      label="Phone"
-                                      sortKey="phone"
-                                      currentSortKey={sortKey}
-                                      currentSortDirection={sortDirection}
-                                      onSort={handleSort}
-                                    />
+                                    {/* Not sortable: backend sortBy allows only createdAt, firstName, email, college, kyId */}
+                                    Phone
                                   </TableHead>
                                   <TableHead className="hidden xl:table-cell min-w-[130px]">
                                     <DataTableColumnHeader
@@ -880,9 +875,9 @@ export default function UsersPage() {
             isOpen={togglePaidModal.isOpen}
             onClose={() => setTogglePaidModal({ isOpen: false, user: null })}
             user={togglePaidModal.user}
-            onConfirm={() => {
+            onConfirm={(isPaidUser) => {
               if (togglePaidModal.user) {
-                toggleUserPaidStatus(togglePaidModal.user.id, {
+                toggleUserPaidStatus(togglePaidModal.user.id, isPaidUser, {
                   onSuccess: () => {
                     refetch();
                     setTogglePaidModal({ isOpen: false, user: null });

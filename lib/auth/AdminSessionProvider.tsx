@@ -9,6 +9,7 @@ import {
   useRef,
   type ReactNode,
 } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import axios from "axios";
 import { BACKEND_URL, API_TIMEOUT } from "@/lib/api/constants";
 
@@ -175,6 +176,8 @@ export function AdminSessionProvider({ children }: AdminSessionProviderProps) {
   const [session, setSessionState] = useState<AdminSession | null>(null);
   const [userExists, setUserExists] = useState<boolean>(false);
   const [status, setStatus] = useState<SessionStatus>("loading");
+  // QueryProvider wraps AdminSessionProvider (app/layout.tsx), so the client is available.
+  const queryClient = useQueryClient();
   
   // Guard to prevent double initialization (React 18 Strict Mode / dev double-render)
   const isInitialized = useRef(false);
@@ -216,13 +219,19 @@ export function AdminSessionProvider({ children }: AdminSessionProviderProps) {
     setUserExists(false);
     setStatus("no-access");
     adminTokenStorage.clearAccessToken();
-  }, []);
+    // Drop all cached server data so the next admin in this tab never
+    // sees the previous admin's data.
+    queryClient.clear();
+  }, [queryClient]);
 
   // ─────────────────────────────────────────────────────────────────
   // Set session (after login - stores access token in localStorage)
   // ─────────────────────────────────────────────────────────────────
   const setSession = useCallback(
     (newSession: AdminSession, accessToken: string) => {
+      // Start from an empty cache for the newly logged-in admin
+      queryClient.clear();
+
       // Store access token in localStorage
       adminTokenStorage.setAccessToken(accessToken);
 
@@ -230,7 +239,7 @@ export function AdminSessionProvider({ children }: AdminSessionProviderProps) {
       setUserExists(true);
       setStatus("authenticated");
     },
-    []
+    [queryClient]
   );
 
   // ─────────────────────────────────────────────────────────────────

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useApiMutation } from "wire-axon/hooks";
 import { z } from "zod";
 import { BACKEND_URL, sharedFeatureConfig } from "@/lib/api/constants";
@@ -9,7 +10,7 @@ import { SuccessToast, ErrorToast } from "@/components/ui/toasts";
 // ═══════════════════════════════════════════════════════════════════
 // TOGGLE USER PAID STATUS HOOK
 //
-// MASTER_ADMIN only - toggles a user's isPaidUser status.
+// MASTER_ADMIN only - sets a user's isPaidUser status to an explicit value.
 // Useful for manually marking users as paid/unpaid.
 // ═══════════════════════════════════════════════════════════════════
 
@@ -19,6 +20,9 @@ import { SuccessToast, ErrorToast } from "@/components/ui/toasts";
 
 const ToggleUserPaidStatusSchema = z.object({
   userId: z.string().min(1, "User ID is required"),
+  // Desired paid status. Backend sets this exact value (idempotent),
+  // instead of blindly flipping whatever is currently stored.
+  isPaidUser: z.boolean(),
 });
 
 // ─────────────────────────────────────────────────────────────────
@@ -43,6 +47,7 @@ interface ToggleUserPaidStatusResponse {
  * Only available to MASTER_ADMIN role.
  */
 export function useToggleUserPaidStatus() {
+  const queryClient = useQueryClient();
   const { mutate, isPending, isSuccess, isError, error, data, reset } =
     useApiMutation<ToggleUserPaidStatusResponse>({
       url: "/admin/toggle-user-paid-status",
@@ -55,7 +60,7 @@ export function useToggleUserPaidStatus() {
           customToast: (
             <SuccessToast
               title="Paid status updated"
-              description="User's paid status has been toggled"
+              description="User's paid status has been updated"
             />
           ),
         },
@@ -70,12 +75,15 @@ export function useToggleUserPaidStatus() {
       },
       mutationOptions: {
         retry: false,
+        onSuccess: () => {
+          void queryClient.invalidateQueries({ queryKey: ["all-users"] });
+        },
       },
     });
 
   const toggleUserPaidStatus = useCallback(
-    (userId: string, options?: Parameters<typeof mutate>[1]) =>
-      mutate({ userId }, options),
+    (userId: string, isPaidUser: boolean, options?: Parameters<typeof mutate>[1]) =>
+      mutate({ userId, isPaidUser }, options),
     [mutate]
   );
 

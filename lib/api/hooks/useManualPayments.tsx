@@ -1,8 +1,13 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { useApiQuery, useApiMutation } from "wire-axon/hooks";
 import { BACKEND_URL, sharedFeatureConfig } from "@/lib/api/constants";
+import { extractBodyErrorMessage } from "@/lib/api/helper/functions/error.functions";
+import { authorizedFetch } from "@/lib/api/helper/functions/fetch.functions";
+import { getErrorStatus, invalidateQueryKeys } from "@/lib/api/helper/functions/query.functions";
 import { SuccessToast, ErrorToast } from "@/components/ui/toasts";
 import { z } from "zod";
 
@@ -109,28 +114,49 @@ export interface ApproveRejectResponse {
 }
 
 // ═══════════════════════════════════════════════════════════════════
+// BACKEND LIMITS (schemas/admin/manualPayment.schema.ts)
+// ═══════════════════════════════════════════════════════════════════
+
+export const MAX_USERS_PER_REQUEST = 100;
+export const MAX_BONAFIDE_FILES = 10;
+export const MAX_PROCESS_NOTE_LENGTH = 500;
+export const MAX_COLLEGE_SLUG_LENGTH = 50;
+
+/** Query key prefixes affected by creating/approving/rejecting a request. */
+const MANUAL_PAYMENT_AFFECTED_KEYS = [
+  "manual-payment-requests",
+  "my-payment-requests",
+  "all-users",
+] as const;
+
+// ═══════════════════════════════════════════════════════════════════
 // SCHEMAS
 // ═══════════════════════════════════════════════════════════════════
 
 export const CreateManualPaymentSchema = z.object({
   users: z.array(z.object({
-    userId: z.string(),
-    kyId: z.string(),
+    userId: z.string().min(1),
+    kyId: z.string().min(1),
     email: z.string().email(),
-  })).min(1, "At least one user is required"),
+  }))
+    .min(1, "At least one user is required")
+    .max(MAX_USERS_PER_REQUEST, `Maximum ${MAX_USERS_PER_REQUEST} users per request`),
   paymentMethod: z.enum(["UPI", "NETBANKING", "WALLET", "CASH"]),
   amount: z.number().min(0),
   passType: z.enum(["DARBAR", "YATRI", "SWARNIM", "ZONAL_SINGLE", "ZONAL_MULTI"]),
-  collegeSlug: z.string().optional(),
-  bonafides: z.array(z.string()).optional(),
+  collegeSlug: z.string().max(MAX_COLLEGE_SLUG_LENGTH).optional(),
+  bonafides: z.array(z.string()).max(MAX_BONAFIDE_FILES).optional(),
 });
 
 export const ApproveRequestSchema = z.object({
-  note: z.string().optional(),
+  note: z.string().max(MAX_PROCESS_NOTE_LENGTH, "Note cannot exceed 500 characters").optional(),
 });
 
 export const RejectRequestSchema = z.object({
-  reason: z.string().min(1, "Rejection reason is required"),
+  reason: z
+    .string()
+    .min(1, "Rejection reason is required")
+    .max(MAX_PROCESS_NOTE_LENGTH, "Reason cannot exceed 500 characters"),
 });
 
 // ═══════════════════════════════════════════════════════════════════
@@ -160,18 +186,33 @@ export function useBulkUserLookup(kyIds: string[]) {
       },
     });
 
-  // Transform the response to the format the UI expects
-  const users = (data?.results ?? [])
-    .filter((r) => r.found && r.user)
-    .map((r) => ({
-      userId: r.user!.id,
-      kyId: r.user!.kyId,
-      email: r.user!.email,
-      name: r.user!.name,
-      phone: r.user!.phone,
-      college: r.user!.college,
-      isPaidUser: r.user!.isPaidUser,
-    }));
+  // Transform the response to the format the UI expects.
+  // Lookup is case-insensitive, so "KY-1, ky-1" resolves to the same user
+  // twice: dedupe by userId.
+  const users = useMemo(() => {
+    const byId = new Map<string, {
+      userId: string;
+      kyId: string;
+      email: string;
+      name: string | null;
+      phone: string | null;
+      college: string | null;
+      isPaidUser: boolean;
+    }>();
+    for (const r of data?.results ?? []) {
+      if (!r.found || !r.user || byId.has(r.user.id)) continue;
+      byId.set(r.user.id, {
+        userId: r.user.id,
+        kyId: r.user.kyId,
+        email: r.user.email,
+        name: r.user.name,
+        phone: r.user.phone,
+        college: r.user.college,
+        isPaidUser: r.user.isPaidUser,
+      });
+    }
+    return Array.from(byId.values());
+  }, [data]);
 
   const notFound = data?.summary?.notFoundKyIds ?? [];
 
@@ -186,16 +227,28 @@ export function useBulkUserLookup(kyIds: string[]) {
 }
 
 /**
+ * Retry policy for manual payment list queries: never retry on any HTTP
+ * error response (4xx/5xx); retry network failures at most twice.
+ */
+function shouldRetryManualPaymentQuery(failureCount: number, error: unknown): boolean {
+  const statusCode = getErrorStatus(error);
+  if (statusCode !== undefined && statusCode >= 400) return false;
+  return failureCount < 2;
+}
+
+/**
  * Hook to fetch all manual payment requests (MASTER_ADMIN only)
  */
 interface UseManualPaymentRequestsParams {
   status?: RequestStatus;
   page?: number;
   limit?: number;
+  /** If false, skips the request (only MASTER_ADMIN may call /requests). */
+  enabled?: boolean;
 }
 
 export function useManualPaymentRequests(params?: UseManualPaymentRequestsParams) {
-  const { status, page = 1, limit = 20 } = params ?? {};
+  const { status, page = 1, limit = 20, enabled = true } = params ?? {};
   
   // Build query string
   const queryParams = new URLSearchParams();
@@ -210,14 +263,10 @@ export function useManualPaymentRequests(params?: UseManualPaymentRequestsParams
       baseURL: BACKEND_URL,
       featureConfig: sharedFeatureConfig,
       queryOptions: {
+        enabled,
         staleTime: 1000 * 30, // 30 seconds - refresh frequently
         gcTime: 1000 * 60 * 5, // 5 minutes cache
-        retry: (failureCount, error: any) => {
-          const statusCode = error?.response?.status ?? error?.status;
-          // Don't retry on any 4xx or 5xx errors
-          if (statusCode >= 400) return false;
-          return failureCount < 2;
-        },
+        retry: shouldRetryManualPaymentQuery,
         retryDelay: (attemptIndex) => Math.min(1000 * 2 ** attemptIndex, 10000), // Exponential backoff: 1s, 2s, 4s... max 10s
       },
     });
@@ -256,12 +305,7 @@ export function useMyPaymentRequests(params?: UseManualPaymentRequestsParams) {
       queryOptions: {
         staleTime: 1000 * 30, // 30 seconds - refresh frequently
         gcTime: 1000 * 60 * 5, // 5 minutes cache
-        retry: (failureCount, error: any) => {
-          const statusCode = error?.response?.status ?? error?.status;
-          // Don't retry on any 4xx or 5xx errors
-          if (statusCode >= 400) return false;
-          return failureCount < 2;
-        },
+        retry: shouldRetryManualPaymentQuery,
         retryDelay: (attemptIndex) => Math.min(1000 * 2 ** attemptIndex, 10000), // Exponential backoff: 1s, 2s, 4s... max 10s
       },
     });
@@ -288,6 +332,7 @@ interface UseCreateManualPaymentRequestOptions {
 }
 
 export function useCreateManualPaymentRequest(options?: UseCreateManualPaymentRequestOptions) {
+  const queryClient = useQueryClient();
   const { mutate, isPending, isSuccess, isError, error, reset, data } =
     useApiMutation<CreateManualPaymentResponse>({
       url: "/admin/manual-payment/request",
@@ -295,7 +340,6 @@ export function useCreateManualPaymentRequest(options?: UseCreateManualPaymentRe
       baseURL: BACKEND_URL,
       featureConfig: sharedFeatureConfig,
       bodyValidator: { bodySchema: CreateManualPaymentSchema },
-      invalidateQueryName: "manual-payment-requests",
       toastConfig: {
         successConfig: {
           customToast: options?.successToast ?? (
@@ -316,6 +360,9 @@ export function useCreateManualPaymentRequest(options?: UseCreateManualPaymentRe
       },
       mutationOptions: {
         retry: false,
+        onSuccess: () => {
+          void invalidateQueryKeys(queryClient, MANUAL_PAYMENT_AFFECTED_KEYS);
+        },
       },
     });
 
@@ -337,62 +384,74 @@ export function useCreateManualPaymentRequest(options?: UseCreateManualPaymentRe
 }
 
 /**
- * Hook to approve a manual payment request (MASTER_ADMIN only)
+ * Reads the backend error message from a failed fetch response.
  */
-interface UseApproveManualPaymentOptions {
-  successToast?: React.ReactElement;
-  errorToast?: React.ReactElement;
+async function readFetchError(response: Response, fallback: string): Promise<Error> {
+  const body: unknown = await response.json().catch(() => null);
+  return new Error(extractBodyErrorMessage(body, fallback));
 }
 
-export function useApproveManualPayment(options?: UseApproveManualPaymentOptions) {
+/**
+ * Shared implementation for the approve/reject actions. These go through
+ * `authorizedFetch` (token attach + one refresh-and-retry on 401).
+ */
+function useProcessManualPayment(config: {
+  action: "approve" | "reject";
+  fallbackError: string;
+  defaultSuccessToast: React.ReactElement;
+  defaultErrorTitle: string;
+  successToast?: React.ReactElement;
+  errorToast?: React.ReactElement;
+}) {
+  const { action, fallbackError, defaultSuccessToast, defaultErrorTitle, successToast, errorToast } = config;
+  const queryClient = useQueryClient();
   const [isPending, setIsPending] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
   const [isError, setIsError] = useState(false);
   const [error, setError] = useState<Error | null>(null);
 
-  const approveRequest = useCallback(
-    async (requestId: string, note?: string, callbacks?: { onSuccess?: () => void; onError?: (err: Error) => void }) => {
+  const process = useCallback(
+    async (
+      requestId: string,
+      body: Record<string, string | undefined>,
+      callbacks?: { onSuccess?: () => void; onError?: (err: Error) => void }
+    ) => {
       setIsPending(true);
+      setIsSuccess(false);
       setIsError(false);
       setError(null);
-      
+
       try {
-        // Get access token from localStorage (same as wire-axon does)
-        const accessToken = typeof window !== "undefined" 
-          ? localStorage.getItem("admin_access_token") 
-          : null;
-        
-        const headers: Record<string, string> = {
-          "Content-Type": "application/json",
-        };
-        
-        if (accessToken) {
-          headers["Authorization"] = `Bearer ${accessToken}`;
-        }
-        
-        const response = await fetch(`${BACKEND_URL}/admin/manual-payment/requests/${requestId}/approve`, {
-          method: "POST",
-          headers,
-          credentials: "include",
-          body: JSON.stringify({ note }),
-        });
-        
+        const response = await authorizedFetch(
+          `${BACKEND_URL}/admin/manual-payment/requests/${encodeURIComponent(requestId)}/${action}`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          }
+        );
+
         if (!response.ok) {
-          const errorData = await response.json().catch(() => ({}));
-          throw new Error(errorData.info || errorData.message || "Failed to approve request");
+          throw await readFetchError(response, fallbackError);
         }
-        
+
         setIsSuccess(true);
+        void invalidateQueryKeys(queryClient, MANUAL_PAYMENT_AFFECTED_KEYS);
+        toast.custom(() => successToast ?? defaultSuccessToast);
         callbacks?.onSuccess?.();
       } catch (err) {
+        const normalized = err instanceof Error ? err : new Error(fallbackError);
         setIsError(true);
-        setError(err as Error);
-        callbacks?.onError?.(err as Error);
+        setError(normalized);
+        toast.custom(() => errorToast ?? (
+          <ErrorToast title={defaultErrorTitle} description={normalized.message} />
+        ));
+        callbacks?.onError?.(normalized);
       } finally {
         setIsPending(false);
       }
     },
-    []
+    [action, fallbackError, defaultSuccessToast, defaultErrorTitle, successToast, errorToast, queryClient]
   );
 
   const reset = useCallback(() => {
@@ -402,14 +461,38 @@ export function useApproveManualPayment(options?: UseApproveManualPaymentOptions
     setError(null);
   }, []);
 
-  return {
-    approveRequest,
-    isPending,
-    isSuccess,
-    isError,
-    error,
-    reset,
-  };
+  return { process, isPending, isSuccess, isError, error, reset };
+}
+
+/**
+ * Hook to approve a manual payment request (MASTER_ADMIN only)
+ */
+interface UseApproveManualPaymentOptions {
+  successToast?: React.ReactElement;
+  errorToast?: React.ReactElement;
+}
+
+const APPROVE_SUCCESS_TOAST = (
+  <SuccessToast title="Request approved" description="Passes have been issued to the users" />
+);
+
+export function useApproveManualPayment(options?: UseApproveManualPaymentOptions) {
+  const { process, ...state } = useProcessManualPayment({
+    action: "approve",
+    fallbackError: "Failed to approve request",
+    defaultSuccessToast: APPROVE_SUCCESS_TOAST,
+    defaultErrorTitle: "Approval failed",
+    successToast: options?.successToast,
+    errorToast: options?.errorToast,
+  });
+
+  const approveRequest = useCallback(
+    (requestId: string, note?: string, callbacks?: { onSuccess?: () => void; onError?: (err: Error) => void }) =>
+      process(requestId, { note: note || undefined }, callbacks),
+    [process]
+  );
+
+  return { approveRequest, ...state };
 }
 
 /**
@@ -420,72 +503,27 @@ interface UseRejectManualPaymentOptions {
   errorToast?: React.ReactElement;
 }
 
+const REJECT_SUCCESS_TOAST = (
+  <SuccessToast title="Request rejected" description="The requester can see the rejection reason" />
+);
+
 export function useRejectManualPayment(options?: UseRejectManualPaymentOptions) {
-  const [isPending, setIsPending] = useState(false);
-  const [isSuccess, setIsSuccess] = useState(false);
-  const [isError, setIsError] = useState(false);
-  const [error, setError] = useState<Error | null>(null);
+  const { process, ...state } = useProcessManualPayment({
+    action: "reject",
+    fallbackError: "Failed to reject request",
+    defaultSuccessToast: REJECT_SUCCESS_TOAST,
+    defaultErrorTitle: "Rejection failed",
+    successToast: options?.successToast,
+    errorToast: options?.errorToast,
+  });
 
   const rejectRequest = useCallback(
-    async (requestId: string, reason: string, callbacks?: { onSuccess?: () => void; onError?: (err: Error) => void }) => {
-      setIsPending(true);
-      setIsError(false);
-      setError(null);
-      
-      try {
-        // Get access token from localStorage (same as wire-axon does)
-        const accessToken = typeof window !== "undefined" 
-          ? localStorage.getItem("admin_access_token") 
-          : null;
-        
-        const headers: Record<string, string> = {
-          "Content-Type": "application/json",
-        };
-        
-        if (accessToken) {
-          headers["Authorization"] = `Bearer ${accessToken}`;
-        }
-        
-        const response = await fetch(`${BACKEND_URL}/admin/manual-payment/requests/${requestId}/reject`, {
-          method: "POST",
-          headers,
-          credentials: "include",
-          body: JSON.stringify({ reason }),
-        });
-        
-        if (!response.ok) {
-          const errorData = await response.json().catch(() => ({}));
-          throw new Error(errorData.info || errorData.message || "Failed to reject request");
-        }
-        
-        setIsSuccess(true);
-        callbacks?.onSuccess?.();
-      } catch (err) {
-        setIsError(true);
-        setError(err as Error);
-        callbacks?.onError?.(err as Error);
-      } finally {
-        setIsPending(false);
-      }
-    },
-    []
+    (requestId: string, reason: string, callbacks?: { onSuccess?: () => void; onError?: (err: Error) => void }) =>
+      process(requestId, { reason }, callbacks),
+    [process]
   );
 
-  const reset = useCallback(() => {
-    setIsPending(false);
-    setIsSuccess(false);
-    setIsError(false);
-    setError(null);
-  }, []);
-
-  return {
-    rejectRequest,
-    isPending,
-    isSuccess,
-    isError,
-    error,
-    reset,
-  };
+  return { rejectRequest, ...state };
 }
 
 // ═══════════════════════════════════════════════════════════════════
@@ -499,7 +537,7 @@ interface PresignedUpload {
   expiresAt: string;
 }
 
-interface GetPresignedUrlsResponse {
+interface GetPresignedUploadUrlsResponse {
   info: string;
   uploads: PresignedUpload[];
 }
@@ -510,31 +548,17 @@ interface GetPresignedUrlsResponse {
 export async function getPresignedUploadUrls(
   files: Array<{ filename: string; contentType: string }>,
 ): Promise<PresignedUpload[]> {
-  const accessToken = typeof window !== "undefined" 
-    ? localStorage.getItem("admin_access_token") 
-    : null;
-  
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-  };
-  
-  if (accessToken) {
-    headers["Authorization"] = `Bearer ${accessToken}`;
-  }
-  
-  const response = await fetch(`${BACKEND_URL}/admin/uploads/presign`, {
+  const response = await authorizedFetch(`${BACKEND_URL}/admin/uploads/presign`, {
     method: "POST",
-    headers,
-    credentials: "include",
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ files }),
   });
-  
+
   if (!response.ok) {
-    const errorData = await response.json().catch(() => ({}));
-    throw new Error(errorData.info || errorData.message || "Failed to get presigned URLs");
+    throw await readFetchError(response, "Failed to get presigned URLs");
   }
-  
-  const data: GetPresignedUrlsResponse = await response.json();
+
+  const data = (await response.json()) as GetPresignedUploadUrlsResponse;
   return data.uploads;
 }
 

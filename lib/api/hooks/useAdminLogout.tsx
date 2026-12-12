@@ -86,7 +86,7 @@ export function useAdminLogout(options?: UseAdminLogoutOptions) {
         />
       ));
     },
-    retry: 3, // Always use 3 retries
+    retry: false, // Never retry mutations (avoids duplicate side effects)
   });
 
   return {

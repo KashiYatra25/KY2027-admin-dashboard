@@ -4,7 +4,8 @@ import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useMutation } from "@tanstack/react-query";
 import axios from "axios";
-import { useAdminSession } from "@/lib/auth";
+import { useAdminSession, type AdminSession } from "@/lib/auth";
+import { extractErrorMessage } from "@/lib/api/helper/functions/error.functions";
 import { BACKEND_URL, API_TIMEOUT } from "@/lib/api/constants";
 import { toast } from "sonner";
 import { SuccessToast, ErrorToast } from "@/components/ui/toasts";
@@ -27,10 +28,7 @@ import { FullPageLoader } from "@/components/ui/Loader";
 
 interface LoginResponse {
   info: string;
-  admin: {
-    email: string;
-    role: string;
-  };
+  admin: AdminSession;
   accessToken: string;
   accessTokenExpiry: number;
 }
@@ -67,7 +65,7 @@ export default function LoginPage() {
 
   const { mutate: login, isPending } = useMutation({
     mutationFn: loginApi,
-    retry: 3,
+    retry: false, // Never retry login (avoids duplicate attempts / rate-limit hits)
     onSuccess: (data) => {
       toast.custom(() => (
         <SuccessToast 
@@ -75,11 +73,11 @@ export default function LoginPage() {
           description="Redirecting to dashboard..."
         />
       ), { duration: 2000 });
-      setSession(data.admin as any, data.accessToken);
+      setSession(data.admin, data.accessToken);
       router.replace("/");
     },
-    onError: (error: any) => {
-      const message = error?.response?.data?.info || "Invalid credentials";
+    onError: (error: unknown) => {
+      const message = extractErrorMessage(error, "Invalid credentials");
       toast.custom(() => (
         <ErrorToast 
           title="Login failed" 

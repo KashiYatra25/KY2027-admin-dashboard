@@ -3,6 +3,7 @@
 import { useCallback } from "react";
 import { useApiQuery } from "wire-axon/hooks";
 import { BACKEND_URL, sharedFeatureConfig } from "@/lib/api/constants";
+import { shouldRetryQuery } from "@/lib/api/helper/functions/query.functions";
 
 // ═══════════════════════════════════════════════════════════════════
 // TYPES (match backend getRevenueAnalytics response)
@@ -26,6 +27,12 @@ export interface RevenueByPassPoint {
   count: number;
 }
 
+/** Zonals revenue, reported separately from main fest revenue. */
+export interface ZonalRevenue {
+  totalRevenue: number;
+  totalPasses: number;
+}
+
 export interface RevenueResponse {
   info: string;
   rangeDays: number;
@@ -33,7 +40,13 @@ export interface RevenueResponse {
   totals: RevenueTotals;
   revenueByDate: RevenueByDatePoint[];
   revenueByPass: RevenueByPassPoint[];
+  zonals: ZonalRevenue;
 }
+
+const EMPTY_ZONALS: ZonalRevenue = {
+  totalRevenue: 0,
+  totalPasses: 0,
+};
 
 const EMPTY_TOTALS: RevenueTotals = {
   totalRevenue: 0,
@@ -64,13 +77,7 @@ export function useRevenue(options: UseRevenueOptions = {}) {
     queryOptions: {
       staleTime: 1000 * 60 * 2, // 2 minutes
       gcTime: 1000 * 60 * 15, // 15 minutes
-      retry: (failureCount, err: unknown) => {
-        const status =
-          (err as { response?: { status?: number }; status?: number })?.response?.status ??
-          (err as { status?: number })?.status;
-        if (status === 401 || status === 403 || status === 429) return false;
-        return failureCount < 3;
-      },
+      retry: shouldRetryQuery,
     },
   });
 
@@ -80,6 +87,7 @@ export function useRevenue(options: UseRevenueOptions = {}) {
     totals: data?.totals ?? EMPTY_TOTALS,
     revenueByDate: data?.revenueByDate ?? [],
     revenueByPass: data?.revenueByPass ?? [],
+    zonals: data?.zonals ?? EMPTY_ZONALS,
     currency: data?.currency ?? "INR",
     rangeDays: data?.rangeDays ?? days,
     isLoading,

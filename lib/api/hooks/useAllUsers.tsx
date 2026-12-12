@@ -1,9 +1,11 @@
 "use client";
 
 import { useCallback, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useApiQuery, useApiMutation } from "wire-axon/hooks";
 import { z } from "zod";
 import { BACKEND_URL, sharedFeatureConfig } from "@/lib/api/constants";
+import { invalidateQueryKeys, shouldRetryQuery } from "@/lib/api/helper/functions/query.functions";
 import { SuccessToast, ErrorToast } from "@/components/ui/toasts";
 
 // ═══════════════════════════════════════════════════════════════════
@@ -167,11 +169,7 @@ export function useAllUsers(options?: UseAllUsersOptions) {
       queryOptions: {
         staleTime: 1000 * 60 * 2, // 2 minutes - users change more frequently
         gcTime: 1000 * 60 * 15, // 15 minutes
-        retry: (failureCount, error: any) => {
-          const status = error?.response?.status ?? error?.status;
-          if (status === 401 || status === 403 || status === 429) return false;
-          return failureCount < 3;
-        },
+        retry: shouldRetryQuery,
       },
     });
 
@@ -218,6 +216,7 @@ interface UseUpgradeToAdminOptions {
 }
 
 export function useUpgradeToAdmin(options?: UseUpgradeToAdminOptions) {
+  const queryClient = useQueryClient();
   const { mutate, isPending, isSuccess, isError, error, reset } =
     useApiMutation<UpgradeToAdminResponse>({
       url: "/admin/convert-to-admin",
@@ -225,7 +224,6 @@ export function useUpgradeToAdmin(options?: UseUpgradeToAdminOptions) {
       baseURL: BACKEND_URL,
       featureConfig: sharedFeatureConfig,
       bodyValidator: { bodySchema: UpgradeToAdminSchema },
-      invalidateQueryName: ["all-users", "admin-users"],
       toastConfig: {
         successConfig: {
           customToast: options?.successToast ?? (
@@ -245,10 +243,9 @@ export function useUpgradeToAdmin(options?: UseUpgradeToAdminOptions) {
         },
       },
       mutationOptions: {
-        retry: (failureCount, error: any) => {
-          const status = error?.response?.status ?? error?.status;
-          if (status === 401 || status === 403 || status === 429) return false;
-          return failureCount < 3;
+        retry: false,
+        onSuccess: () => {
+          void invalidateQueryKeys(queryClient, ["admin-users", "all-users"]);
         },
       },
     });
@@ -296,6 +293,7 @@ interface UseChangeAccountStatusOptions {
  * - MANAGER can change: OPERATOR, USER
  */
 export function useChangeAccountStatus(options?: UseChangeAccountStatusOptions) {
+  const queryClient = useQueryClient();
   const [lastAction, setLastAction] = useState<"SUSPEND" | "REACTIVATE" | null>(null);
 
   const { mutate, isPending, isSuccess, isError, error, reset } =
@@ -305,7 +303,6 @@ export function useChangeAccountStatus(options?: UseChangeAccountStatusOptions) 
       baseURL: BACKEND_URL,
       featureConfig: sharedFeatureConfig,
       bodyValidator: { bodySchema: ChangeAccountStatusSchema },
-      invalidateQueryName: ["all-users", "admin-users"],
       toastConfig: {
         successConfig: {
           customToast: options?.successToast ?? (
@@ -325,10 +322,9 @@ export function useChangeAccountStatus(options?: UseChangeAccountStatusOptions) 
         },
       },
       mutationOptions: {
-        retry: (failureCount, error: any) => {
-          const status = error?.response?.status ?? error?.status;
-          if (status === 401 || status === 403 || status === 429) return false;
-          return failureCount < 3;
+        retry: false,
+        onSuccess: () => {
+          void invalidateQueryKeys(queryClient, ["admin-users", "all-users"]);
         },
       },
     });

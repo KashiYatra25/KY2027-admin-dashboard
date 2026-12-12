@@ -3,7 +3,7 @@
 import { useCallback } from "react";
 import { useApiMutation } from "wire-axon/hooks";
 import { z } from "zod";
-import { BACKEND_URL, API_TIMEOUT } from "@/lib/api/constants";
+import { BACKEND_URL, API_TIMEOUT, publicFeatureConfig } from "@/lib/api/constants";
 import { SuccessToast, ErrorToast } from "@/components/ui/toasts";
 
 // ═══════════════════════════════════════════════════════════════════
@@ -50,6 +50,7 @@ export function useForgotPassword(options?: UseForgotPasswordOptions) {
       url: "/admin/forgot-password",
       method: "post",
       baseURL: BACKEND_URL,
+      featureConfig: publicFeatureConfig,
       apiConfig: {
         timeout: API_TIMEOUT,
       },
@@ -73,11 +74,7 @@ export function useForgotPassword(options?: UseForgotPasswordOptions) {
         },
       },
       mutationOptions: { 
-        retry: (failureCount, error: any) => {
-          const status = error?.response?.status ?? error?.status;
-          if (status === 401 || status === 403 || status === 429) return false;
-          return failureCount < 3;
-        },
+        retry: false,
       },
     });
 

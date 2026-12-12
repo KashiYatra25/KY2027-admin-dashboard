@@ -2,8 +2,6 @@
 
 import { useCallback } from "react";
 import { useMutation } from "@tanstack/react-query";
-import axios from "axios";
-import { BACKEND_URL, API_TIMEOUT } from "@/lib/api/constants";
 import { useAdminSession } from "@/lib/auth";
 
 // ═══════════════════════════════════════════════════════════════════
@@ -42,7 +40,7 @@ export function useRefreshToken(options?: UseRefreshTokenOptions) {
     onError: (err) => {
       options?.onError?.(err);
     },
-    retry: 3, // Always use 3 retries
+    retry: false, // Never retry mutations (avoids duplicate side effects)
   });
 
   const refresh = useCallback(() => mutateAsync(), [mutateAsync]);

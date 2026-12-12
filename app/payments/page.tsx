@@ -28,6 +28,7 @@ import {
   TrendingUp,
   XCircle,
   IndianRupee,
+  MapPin,
 } from "lucide-react";
 
 // ═══════════════════════════════════════════════════════════════════
@@ -140,7 +141,7 @@ function ChartTooltip({
 
 function PaymentsPageInner() {
   const [days, setDays] = useState<number>(30);
-  const { totals, revenueByDate, revenueByPass, isLoading, isError, refetch } = useRevenue({
+  const { totals, revenueByDate, revenueByPass, zonals, isLoading, isError, refetch } = useRevenue({
     days,
   });
 
@@ -201,16 +202,16 @@ function PaymentsPageInner() {
       ) : (
         <>
           {/* Stat cards */}
-          <div className="mb-8 grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <div className="mb-8 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <StatCard
-              title="Total Revenue"
+              title="Kashiyatra Revenue"
               value={formatINR(totals.totalRevenue)}
               icon={IndianRupee}
               iconClassName="bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
               isLoading={isLoading}
             />
             <StatCard
-              title="Total Passes Sold"
+              title="Kashiyatra Passes Sold"
               value={totals.totalPurchases.toLocaleString("en-IN")}
               icon={Receipt}
               iconClassName="bg-indigo-500/10 text-indigo-600 dark:text-indigo-400"
@@ -221,6 +222,13 @@ function PaymentsPageInner() {
               value={formatINR(totals.averageOrderValue)}
               icon={TrendingUp}
               iconClassName="bg-amber-500/10 text-amber-600 dark:text-amber-400"
+              isLoading={isLoading}
+            />
+            <StatCard
+              title={`Zonals Revenue (${zonals.totalPasses.toLocaleString("en-IN")} passes, separate)`}
+              value={formatINR(zonals.totalRevenue)}
+              icon={MapPin}
+              iconClassName="bg-sky-500/10 text-sky-600 dark:text-sky-400"
               isLoading={isLoading}
             />
           </div>

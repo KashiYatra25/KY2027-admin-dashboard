@@ -3,6 +3,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ReactQueryDevtools } from "@tanstack/react-query-devtools";
 import { useState, createContext, useContext } from "react";
+import { shouldRetryQuery } from "@/lib/api/helper/functions/query.functions";
 
 // ═══════════════════════════════════════════════════════════════════
 // QUERY CLIENT CONTEXT
@@ -33,6 +34,13 @@ export function QueryProvider({ children }: { children: React.ReactNode }) {
           queries: {
             staleTime: 60 * 1000, // 1 minute
             refetchOnWindowFocus: false,
+            // Fallback for queries that don't set their own policy:
+            // no retry on 400/401/403/404/429, otherwise up to 3 retries
+            retry: shouldRetryQuery,
+          },
+          mutations: {
+            // Mutations have side effects: never retry automatically
+            retry: false,
           },
         },
       })

@@ -3,6 +3,7 @@
 import { useCallback } from "react";
 import { useApiQuery } from "wire-axon/hooks";
 import { BACKEND_URL, sharedFeatureConfig } from "@/lib/api/constants";
+import { shouldRetryQuery } from "@/lib/api/helper/functions/query.functions";
 import type {
   ZonalRegistration,
   ZonalRegistrationsResponse,
@@ -33,6 +34,8 @@ interface UseZonalRegistrationsOptions {
   passType?: ZonalPassType | ZonalPassType[] | "";
   paymentStatus?: ZonalPaymentStatus | ZonalPaymentStatus[] | "";
   search?: string;
+  /** If false, skips the request (e.g. role not allowed to call /admin/zonals/registrations). */
+  enabled?: boolean;
 }
 
 /**
@@ -50,6 +53,7 @@ export function useZonalRegistrations(options: UseZonalRegistrationsOptions = {}
     passType = "", 
     paymentStatus = "",
     search = "",
+    enabled = true,
   } = options;
 
   // Build query params
@@ -73,8 +77,8 @@ export function useZonalRegistrations(options: UseZonalRegistrationsOptions = {}
   }
 
   // Build query key with stringified arrays for proper caching
-  const passTypeKey = Array.isArray(passType) ? passType.sort().join(",") : passType;
-  const statusKey = Array.isArray(paymentStatus) ? paymentStatus.sort().join(",") : paymentStatus;
+  const passTypeKey = Array.isArray(passType) ? [...passType].sort().join(",") : passType;
+  const statusKey = Array.isArray(paymentStatus) ? [...paymentStatus].sort().join(",") : paymentStatus;
 
   const { data, isLoading, isError, error, refetch } =
     useApiQuery<ZonalRegistrationsResponse>({
@@ -83,13 +87,10 @@ export function useZonalRegistrations(options: UseZonalRegistrationsOptions = {}
       baseURL: BACKEND_URL,
       featureConfig: sharedFeatureConfig,
       queryOptions: {
+        enabled,
         staleTime: 1000 * 60 * 2, // 2 minutes - data considered fresh
         gcTime: 1000 * 60 * 15, // 15 minutes - cache garbage collection
-        retry: (failureCount, error: any) => {
-          const statusCode = error?.response?.status ?? error?.status;
-          if (statusCode === 401 || statusCode === 403 || statusCode === 429) return false;
-          return failureCount < 3;
-        },
+        retry: shouldRetryQuery,
       },
     });
 

@@ -1,9 +1,11 @@
 "use client";
 
 import { useCallback } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useApiMutation } from "wire-axon/hooks";
 import { z } from "zod";
 import { BACKEND_URL, sharedFeatureConfig } from "@/lib/api/constants";
+import { invalidateQueryKeys } from "@/lib/api/helper/functions/query.functions";
 import { SuccessToast, ErrorToast } from "@/components/ui/toasts";
 
 // ═══════════════════════════════════════════════════════════════════
@@ -42,6 +44,7 @@ interface UseDemoteAdminToUserOptions {
  * Completely removes admin privileges and deletes the admin record.
  */
 export function useDemoteAdminToUser(options?: UseDemoteAdminToUserOptions) {
+  const queryClient = useQueryClient();
   const { mutate, isPending, isSuccess, isError, error, reset } =
     useApiMutation<DemoteAdminToUserResponse>({
       url: "/admin/demote-admin-to-user",
@@ -49,7 +52,6 @@ export function useDemoteAdminToUser(options?: UseDemoteAdminToUserOptions) {
       baseURL: BACKEND_URL,
       featureConfig: sharedFeatureConfig,
       bodyValidator: { bodySchema: DemoteAdminToUserSchema },
-      invalidateQueryName: "admin-users",
       toastConfig: {
         successConfig: {
           customToast: options?.successToast ?? (
@@ -69,11 +71,9 @@ export function useDemoteAdminToUser(options?: UseDemoteAdminToUserOptions) {
         },
       },
       mutationOptions: {
-        retry: (failureCount, error: unknown) => {
-          const err = error as { response?: { status?: number }; status?: number };
-          const status = err?.response?.status ?? err?.status;
-          if (status === 401 || status === 403 || status === 429) return false;
-          return failureCount < 3;
+        retry: false,
+        onSuccess: () => {
+          void invalidateQueryKeys(queryClient, ["admin-users", "all-users"]);
         },
       },
     });

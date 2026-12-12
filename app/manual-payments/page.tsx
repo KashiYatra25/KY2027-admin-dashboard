@@ -1,6 +1,10 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
+import { useForm, useWatch } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { z } from "zod";
+import { toast } from "sonner";
 import { SidebarProvider } from "@/hooks";
 import { AuthGuard } from "@/components/auth";
 import { Sidebar } from "@/components/layout/Sidebar";
@@ -16,13 +20,22 @@ import {
   MANUAL_PASS_TYPES,
   PAYMENT_METHODS,
   REQUEST_STATUS_COLORS,
+  MAX_USERS_PER_REQUEST,
+  MAX_BONAFIDE_FILES,
+  MAX_PROCESS_NOTE_LENGTH,
+  MAX_COLLEGE_SLUG_LENGTH,
   type RequestStatus,
   type ManualPaymentRequest,
+  type ManualPassType,
+  type PaymentMethod,
 } from "@/lib/api/hooks";
 import { BACKEND_URL } from "@/lib/api/constants";
+import { extractBodyErrorMessage, extractErrorMessage } from "@/lib/api/helper/functions/error.functions";
+import { authorizedFetch } from "@/lib/api/helper/functions/fetch.functions";
+import { ErrorToast } from "@/components/ui/toasts";
 import { useAdminSession } from "@/lib/auth";
 import { hasPermission } from "@/lib/permissions";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/loader/Skeleton";
@@ -130,55 +143,65 @@ interface RequestDetailsModalProps {
 }
 
 function RequestDetailsModal({ request, open, onClose }: RequestDetailsModalProps) {
-  const [bonafideUrls, setBonafideUrls] = useState<BonafideUrl[]>([]);
-  const [loadingBonafides, setLoadingBonafides] = useState(false);
+  // Fetched bonafide URLs, keyed by the request they belong to. Loading state
+  // is derived (no synchronous setState inside the effect).
+  const [bonafideResult, setBonafideResult] = useState<{ requestId: string; urls: BonafideUrl[] } | null>(null);
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
+
+  const bonafideRequestId =
+    open && request && request.bonafides.length > 0 ? request.requestId : null;
 
   // Fetch bonafide URLs when modal opens
   useEffect(() => {
-    if (open && request && request.bonafides.length > 0) {
-      setLoadingBonafides(true);
-      setBonafideUrls([]);
-      
-      const fetchBonafides = async () => {
-        try {
-          const accessToken = typeof window !== "undefined" 
-            ? localStorage.getItem("admin_access_token") 
-            : null;
-          
-          const headers: Record<string, string> = {};
-          if (accessToken) {
-            headers["Authorization"] = `Bearer ${accessToken}`;
-          }
-          
-          const response = await fetch(
-            `${BACKEND_URL}/admin/manual-payment/requests/${request.requestId}/bonafides`,
-            { headers, credentials: "include" }
-          );
-          
-          if (response.ok) {
-            const data = await response.json();
-            setBonafideUrls(data.bonafides || []);
-          }
-        } catch (error) {
-          console.error("Failed to fetch bonafide URLs:", error);
-        } finally {
-          setLoadingBonafides(false);
+    if (!bonafideRequestId) return;
+    let cancelled = false;
+
+    const fetchBonafides = async () => {
+      let urls: BonafideUrl[] = [];
+      try {
+        const response = await authorizedFetch(
+          `${BACKEND_URL}/admin/manual-payment/requests/${encodeURIComponent(bonafideRequestId)}/bonafides`,
+          { method: "GET" }
+        );
+        if (!response.ok) {
+          const body: unknown = await response.json().catch(() => null);
+          throw new Error(extractBodyErrorMessage(body, "Failed to load bonafide files"));
         }
-      };
-      
-      fetchBonafides();
-    } else {
-      setBonafideUrls([]);
-    }
-  }, [open, request]);
+        const data = (await response.json()) as { bonafides?: BonafideUrl[] };
+        urls = data.bonafides ?? [];
+      } catch (error) {
+        if (!cancelled) {
+          const message = error instanceof Error ? error.message : "Failed to load bonafide files";
+          toast.custom(() => <ErrorToast title="Could not load bonafides" description={message} />);
+        }
+      }
+      if (!cancelled) {
+        setBonafideResult({ requestId: bonafideRequestId, urls });
+      }
+    };
+
+    void fetchBonafides();
+    return () => {
+      cancelled = true;
+    };
+  }, [bonafideRequestId]);
+
+  const hasCurrentBonafides = bonafideRequestId !== null && bonafideResult?.requestId === bonafideRequestId;
+  const bonafideUrls: BonafideUrl[] = hasCurrentBonafides && bonafideResult ? bonafideResult.urls : [];
+  const loadingBonafides = bonafideRequestId !== null && !hasCurrentBonafides;
+
+  // Drop cached (short-lived presigned) URLs on close so a reopen refetches.
+  const handleClose = useCallback(() => {
+    setBonafideResult(null);
+    onClose();
+  }, [onClose]);
 
   if (!request) return null;
 
   const passConfig = MANUAL_PASS_TYPES[request.passType];
 
   return (
-    <Dialog open={open} onOpenChange={onClose}>
+    <Dialog open={open} onOpenChange={handleClose}>
       <DialogContent className="w-full sm:max-w-2xl max-h-[80vh] overflow-y-auto bg-white dark:bg-zinc-900">
         <DialogHeader>
           <DialogTitle>Request Details - {request.requestId}</DialogTitle>
@@ -419,7 +442,7 @@ function RequestDetailsModal({ request, open, onClose }: RequestDetailsModalProp
         </div>
 
         <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
+          <Button variant="outline" onClick={handleClose}>
             Close
           </Button>
         </DialogFooter>
@@ -440,13 +463,40 @@ interface ApproveModalProps {
   isPending: boolean;
 }
 
+const ApproveFormSchema = z.object({
+  note: z
+    .string()
+    .trim()
+    .max(MAX_PROCESS_NOTE_LENGTH, `Note cannot exceed ${MAX_PROCESS_NOTE_LENGTH} characters`),
+});
+
+type ApproveFormData = z.infer<typeof ApproveFormSchema>;
+
 function ApproveModal({ request, open, onClose, onConfirm, isPending }: ApproveModalProps) {
-  const [note, setNote] = useState("");
+  const {
+    register,
+    handleSubmit,
+    reset,
+    control,
+    formState: { errors },
+  } = useForm<ApproveFormData>({
+    resolver: zodResolver(ApproveFormSchema),
+    mode: "onChange",
+    defaultValues: { note: "" },
+  });
+  const note = useWatch({ control, name: "note" });
+
+  const handleClose = () => {
+    reset();
+    onClose();
+  };
+
+  const onSubmit = (data: ApproveFormData) => onConfirm(data.note || undefined);
 
   if (!request) return null;
 
   return (
-    <Dialog open={open} onOpenChange={onClose}>
+    <Dialog open={open} onOpenChange={handleClose}>
       <DialogContent className="bg-white dark:bg-zinc-900">
         <DialogHeader>
           <DialogTitle>Approve Payment Request</DialogTitle>
@@ -485,20 +535,26 @@ function ApproveModal({ request, open, onClose, onConfirm, isPending }: ApproveM
             <Textarea
               id="approval-note"
               placeholder="Add a note for this approval..."
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
+              maxLength={MAX_PROCESS_NOTE_LENGTH}
+              {...register("note")}
               className="mt-1"
             />
+            <div className="mt-1 flex justify-between text-xs">
+              <span className="text-red-500">{errors.note?.message}</span>
+              <span className="text-muted-foreground">
+                {note.length}/{MAX_PROCESS_NOTE_LENGTH}
+              </span>
+            </div>
           </div>
         </div>
 
         <DialogFooter>
-          <Button variant="outline" onClick={onClose} disabled={isPending}>
+          <Button variant="outline" onClick={handleClose} disabled={isPending}>
             Cancel
           </Button>
           <Button
-            onClick={() => onConfirm(note || undefined)}
-            disabled={isPending}
+            onClick={handleSubmit(onSubmit)}
+            disabled={isPending || !!errors.note}
             className="bg-green-600 hover:bg-green-700"
           >
             {isPending ? "Approving..." : "Approve Request"}
@@ -521,13 +577,41 @@ interface RejectModalProps {
   isPending: boolean;
 }
 
+const RejectFormSchema = z.object({
+  reason: z
+    .string()
+    .trim()
+    .min(1, "Rejection reason is required")
+    .max(MAX_PROCESS_NOTE_LENGTH, `Reason cannot exceed ${MAX_PROCESS_NOTE_LENGTH} characters`),
+});
+
+type RejectFormData = z.infer<typeof RejectFormSchema>;
+
 function RejectModal({ request, open, onClose, onConfirm, isPending }: RejectModalProps) {
-  const [reason, setReason] = useState("");
+  const {
+    register,
+    handleSubmit,
+    reset,
+    control,
+    formState: { errors, isValid },
+  } = useForm<RejectFormData>({
+    resolver: zodResolver(RejectFormSchema),
+    mode: "onChange",
+    defaultValues: { reason: "" },
+  });
+  const reason = useWatch({ control, name: "reason" });
+
+  const handleClose = () => {
+    reset();
+    onClose();
+  };
+
+  const onSubmit = (data: RejectFormData) => onConfirm(data.reason);
 
   if (!request) return null;
 
   return (
-    <Dialog open={open} onOpenChange={onClose}>
+    <Dialog open={open} onOpenChange={handleClose}>
       <DialogContent className="bg-white dark:bg-zinc-900">
         <DialogHeader>
           <DialogTitle>Reject Payment Request</DialogTitle>
@@ -555,22 +639,28 @@ function RejectModal({ request, open, onClose, onConfirm, isPending }: RejectMod
             <Textarea
               id="rejection-reason"
               placeholder="Enter rejection reason..."
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
+              maxLength={MAX_PROCESS_NOTE_LENGTH}
+              {...register("reason")}
               className="mt-1"
               required
             />
+            <div className="mt-1 flex justify-between text-xs">
+              <span className="text-red-500">{errors.reason?.message}</span>
+              <span className="text-muted-foreground">
+                {reason.length}/{MAX_PROCESS_NOTE_LENGTH}
+              </span>
+            </div>
           </div>
         </div>
 
         <DialogFooter>
-          <Button variant="outline" onClick={onClose} disabled={isPending}>
+          <Button variant="outline" onClick={handleClose} disabled={isPending}>
             Cancel
           </Button>
           <Button
             variant="destructive"
-            onClick={() => onConfirm(reason)}
-            disabled={isPending || !reason.trim()}
+            onClick={handleSubmit(onSubmit)}
+            disabled={isPending || !isValid}
           >
             {isPending ? "Rejecting..." : "Reject Request"}
           </Button>
@@ -590,25 +680,101 @@ interface CreateRequestModalProps {
   onSuccess: () => void;
 }
 
+const PASS_TYPE_KEYS = Object.keys(MANUAL_PASS_TYPES) as ManualPassType[];
+const PAYMENT_METHOD_KEYS = Object.keys(PAYMENT_METHODS) as PaymentMethod[];
+
+function isManualPassType(value: string): value is ManualPassType {
+  return (PASS_TYPE_KEYS as string[]).includes(value);
+}
+
+function isPaymentMethod(value: string): value is PaymentMethod {
+  return (PAYMENT_METHOD_KEYS as string[]).includes(value);
+}
+
+function isZonalPassType(value: string): boolean {
+  return value === "ZONAL_SINGLE" || value === "ZONAL_MULTI";
+}
+
+const SelectedUserSchema = z.object({
+  userId: z.string().min(1),
+  kyId: z.string().min(1),
+  email: z.string().email(),
+  name: z.string().nullable(),
+  isPaidUser: z.boolean(),
+});
+
+type SelectedUser = z.infer<typeof SelectedUserSchema>;
+
+// Mirrors backend limits in schemas/admin/manualPayment.schema.ts
+const CreateRequestFormSchema = z
+  .object({
+    users: z
+      .array(SelectedUserSchema)
+      .min(1, "Add at least one user")
+      .max(MAX_USERS_PER_REQUEST, `Maximum ${MAX_USERS_PER_REQUEST} users per request`),
+    passType: z.string().refine(isManualPassType, "Select a pass type"),
+    paymentMethod: z.string().refine(isPaymentMethod, "Select a payment method"),
+    amount: z
+      .string()
+      .min(1, "Amount is required")
+      .refine((v) => /^\d*\.?\d*$/.test(v) && !Number.isNaN(parseFloat(v)) && parseFloat(v) >= 0, "Enter a valid amount"),
+    collegeSlug: z
+      .string()
+      .trim()
+      .max(MAX_COLLEGE_SLUG_LENGTH, `College slug cannot exceed ${MAX_COLLEGE_SLUG_LENGTH} characters`),
+    bonafideFiles: z
+      .array(z.instanceof(File))
+      .min(1, "Upload at least one payment proof")
+      .max(MAX_BONAFIDE_FILES, `Maximum ${MAX_BONAFIDE_FILES} files per request`),
+  })
+  .refine((data) => !isZonalPassType(data.passType) || data.collegeSlug.length > 0, {
+    message: "College slug is required for zonal passes",
+    path: ["collegeSlug"],
+  });
+
+/** Raw form values (passType/paymentMethod are "" until chosen). */
+type CreateRequestFormInput = z.input<typeof CreateRequestFormSchema>;
+/** Validated values (passType/paymentMethod narrowed by the refinements). */
+type CreateRequestFormOutput = z.output<typeof CreateRequestFormSchema>;
+
+const CREATE_REQUEST_DEFAULTS: CreateRequestFormInput = {
+  users: [],
+  passType: "",
+  paymentMethod: "",
+  amount: "",
+  collegeSlug: "",
+  bonafideFiles: [],
+};
+
 function CreateRequestModal({ open, onClose, onSuccess }: CreateRequestModalProps) {
-  // Form state
+  // Lookup UI state (not part of the submitted form)
   const [kyIdInput, setKyIdInput] = useState("");
   const [lookupKyIds, setLookupKyIds] = useState<string[]>([]);
-  const [selectedUsers, setSelectedUsers] = useState<Array<{
-    userId: string;
-    kyId: string;
-    email: string;
-    name: string | null;
-    isPaidUser: boolean;
-  }>>([]);
-  const [passType, setPassType] = useState<string>("");
-  const [paymentMethod, setPaymentMethod] = useState<string>("");
-  const [amount, setAmount] = useState<string>("");
-  const [collegeSlug, setCollegeSlug] = useState<string>("");
-  const [bonafideFiles, setBonafideFiles] = useState<File[]>([]);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [isUploading, setIsUploading] = useState(false);
 
-  // Lookup hook
+  const {
+    control,
+    setValue,
+    reset,
+    handleSubmit: handleFormSubmit,
+    formState: { errors, isValid },
+  } = useForm<CreateRequestFormInput, unknown, CreateRequestFormOutput>({
+    resolver: zodResolver(CreateRequestFormSchema),
+    mode: "onChange",
+    defaultValues: CREATE_REQUEST_DEFAULTS,
+  });
+
+  const selectedUsers = useWatch({ control, name: "users" });
+  const passType = useWatch({ control, name: "passType" });
+  const paymentMethod = useWatch({ control, name: "paymentMethod" });
+  const amount = useWatch({ control, name: "amount" });
+  const collegeSlug = useWatch({ control, name: "collegeSlug" });
+  const bonafideFiles = useWatch({ control, name: "bonafideFiles" });
+
+  const fieldUpdateOptions = { shouldValidate: true, shouldDirty: true } as const;
+
+  // Lookup hook (returns users deduped by userId)
   const { users: lookedUpUsers, notFound, isLoading: isLookingUp } = useBulkUserLookup(lookupKyIds);
 
   // Create mutation
@@ -618,58 +784,73 @@ function CreateRequestModal({ open, onClose, onSuccess }: CreateRequestModalProp
   const handleClose = () => {
     setKyIdInput("");
     setLookupKyIds([]);
-    setSelectedUsers([]);
-    setPassType("");
-    setPaymentMethod("");
-    setAmount("");
-    setCollegeSlug("");
-    setBonafideFiles([]);
     setUploadError(null);
+    reset(CREATE_REQUEST_DEFAULTS);
     onClose();
   };
 
-  // Handle KY ID lookup
+  // Handle KY ID lookup (backend lookup is case-insensitive, so dedupe that way)
   const handleLookup = () => {
-    const ids = kyIdInput
-      .split(/[,\n]/)
-      .map((id) => id.trim())
-      .filter((id) => id.length > 0);
-    
+    const seen = new Set<string>();
+    const ids: string[] = [];
+    for (const raw of kyIdInput.split(/[,\n]/)) {
+      const id = raw.trim();
+      const normalized = id.toUpperCase();
+      if (id.length > 0 && !seen.has(normalized)) {
+        seen.add(normalized);
+        ids.push(id);
+      }
+    }
+
     if (ids.length > 0) {
       setLookupKyIds(ids);
     }
   };
 
-  // Add looked up users to selection
+  // Add looked up users to selection (deduped by userId, capped at the backend limit)
   const handleAddUsers = () => {
-    const newUsers = lookedUpUsers.filter(
-      (u) => !selectedUsers.some((s) => s.userId === u.userId)
-    ).map((u) => ({
-      userId: u.userId,
-      kyId: u.kyId,
-      email: u.email,
-      name: u.name,
-      isPaidUser: u.isPaidUser,
-    }));
-    
-    setSelectedUsers([...selectedUsers, ...newUsers]);
+    const existing = new Set(selectedUsers.map((u) => u.userId));
+    const newUsers: SelectedUser[] = [];
+    for (const u of lookedUpUsers) {
+      if (existing.has(u.userId)) continue;
+      existing.add(u.userId);
+      newUsers.push({
+        userId: u.userId,
+        kyId: u.kyId,
+        email: u.email,
+        name: u.name,
+        isPaidUser: u.isPaidUser,
+      });
+    }
+
+    const remaining = MAX_USERS_PER_REQUEST - selectedUsers.length;
+    if (newUsers.length > remaining) {
+      setUploadError(
+        `Maximum ${MAX_USERS_PER_REQUEST} users per request. Only ${Math.max(remaining, 0)} more can be added.`
+      );
+      return;
+    }
+
+    setValue("users", [...selectedUsers, ...newUsers], fieldUpdateOptions);
     setKyIdInput("");
     setLookupKyIds([]);
   };
 
   // Remove user from selection
   const handleRemoveUser = (userId: string) => {
-    setSelectedUsers(selectedUsers.filter((u) => u.userId !== userId));
+    setValue("users", selectedUsers.filter((u) => u.userId !== userId), fieldUpdateOptions);
   };
 
   // Handle bonafide file selection
   const handleBonafideFiles = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
+    // Allow re-selecting the same file after removing it
+    e.target.value = "";
     setUploadError(null);
-    
+
     const allowedTypes = ["image/jpeg", "image/jpg", "image/png", "application/pdf"];
     const maxSize = 2 * 1024 * 1024; // 2MB
-    
+
     const validFiles: File[] = [];
     for (const file of files) {
       if (!allowedTypes.includes(file.type)) {
@@ -682,85 +863,79 @@ function CreateRequestModal({ open, onClose, onSuccess }: CreateRequestModalProp
       }
       validFiles.push(file);
     }
-    
-    setBonafideFiles(prev => [...prev, ...validFiles]);
+
+    if (bonafideFiles.length + validFiles.length > MAX_BONAFIDE_FILES) {
+      setUploadError(`Maximum ${MAX_BONAFIDE_FILES} files per request.`);
+      return;
+    }
+
+    setValue("bonafideFiles", [...bonafideFiles, ...validFiles], fieldUpdateOptions);
   };
 
   // Remove bonafide file
   const handleRemoveBonafide = (index: number) => {
-    setBonafideFiles(prev => prev.filter((_, i) => i !== index));
+    setValue("bonafideFiles", bonafideFiles.filter((_, i) => i !== index), fieldUpdateOptions);
   };
 
   // Check if pass type is zonal
-  const isZonalPass = passType === "ZONAL_SINGLE" || passType === "ZONAL_MULTI";
+  const isZonalPass = isZonalPassType(passType);
 
-  // Form validation
-  const isValid = 
-    selectedUsers.length > 0 &&
-    passType &&
-    paymentMethod &&
-    amount !== "" && parseFloat(amount) >= 0 &&
-    (!isZonalPass || collegeSlug) &&
-    bonafideFiles.length > 0;
-
-  // Form state for upload progress
-  const [isUploading, setIsUploading] = useState(false);
-
-  // Handle submit
-  const handleSubmit = async () => {
-    if (!isValid || isUploading) return;
+  // Handle submit (runs only after zod validation passes)
+  const onValidSubmit = async (data: CreateRequestFormOutput) => {
+    if (isUploading) return;
 
     try {
       setIsUploading(true);
       setUploadError(null);
 
       // Upload files to R2 first
-      let bonafideKeys: string[] = [];
-      if (bonafideFiles.length > 0) {
-        console.log("📤 Uploading bonafide files to R2...", bonafideFiles.length);
-        bonafideKeys = await uploadFilesToR2(bonafideFiles);
-        console.log("✅ Files uploaded successfully:", bonafideKeys);
-      }
+      const bonafideKeys = await uploadFilesToR2(data.bonafideFiles);
 
       // Create the request with R2 keys
       createRequest(
         {
-          users: selectedUsers.map((u) => ({
+          users: data.users.map((u) => ({
             userId: u.userId,
             kyId: u.kyId,
             email: u.email,
           })),
-          passType: passType as any,
-          paymentMethod: paymentMethod as any,
-          amount: parseFloat(amount),
-          collegeSlug: isZonalPass ? collegeSlug : undefined,
+          passType: data.passType,
+          paymentMethod: data.paymentMethod,
+          amount: parseFloat(data.amount),
+          collegeSlug: isZonalPassType(data.passType) ? data.collegeSlug : undefined,
           bonafides: bonafideKeys,
         },
         {
           onSuccess: () => {
-            console.log("✅ Manual payment request created successfully");
             handleClose();
             onSuccess();
           },
           onError: (error) => {
-            console.error("❌ Failed to create request:", error);
-            setUploadError("Failed to create request. Please try again.");
+            setUploadError(extractErrorMessage(error, "Failed to create request. Please try again."));
           },
         }
       );
     } catch (error) {
-      console.error("❌ Upload error:", error);
       setUploadError(error instanceof Error ? error.message : "Failed to upload files");
     } finally {
       setIsUploading(false);
     }
   };
 
+  const handleSubmit = handleFormSubmit(onValidSubmit);
+
   // Step completion status
-  const step1Complete = selectedUsers.length > 0;
-  const step2Complete = !!passType && (!isZonalPass || !!collegeSlug);
+  const step1Complete = selectedUsers.length > 0 && !errors.users;
+  const step2Complete = !!passType && (!isZonalPass || !!collegeSlug.trim()) && !errors.collegeSlug;
   const step3Complete = !!paymentMethod && amount !== "" && parseFloat(amount) >= 0;
-  const step4Complete = bonafideFiles.length > 0;
+  const step4Complete = bonafideFiles.length > 0 && !errors.bonafideFiles;
+
+  // First zod error to show in the footer
+  const formErrorMessage =
+    errors.users?.message ??
+    errors.collegeSlug?.message ??
+    errors.bonafideFiles?.message ??
+    errors.amount?.message;
 
   return (
     <Dialog open={open} onOpenChange={handleClose}>
@@ -952,7 +1127,7 @@ function CreateRequestModal({ open, onClose, onSuccess }: CreateRequestModalProp
                   <button
                     key={key}
                     type="button"
-                    onClick={() => setPassType(key)}
+                    onClick={() => setValue("passType", key, fieldUpdateOptions)}
                     className={`group relative p-3 sm:p-4 rounded-xl border-2 text-left transition-all duration-200 ${
                       passType === key
                         ? "border-primary bg-primary/5 shadow-sm"
@@ -989,7 +1164,8 @@ function CreateRequestModal({ open, onClose, onSuccess }: CreateRequestModalProp
                   <input
                     type="text"
                     value={collegeSlug}
-                    onChange={(e) => setCollegeSlug(e.target.value)}
+                    onChange={(e) => setValue("collegeSlug", e.target.value, fieldUpdateOptions)}
+                    maxLength={MAX_COLLEGE_SLUG_LENGTH}
                     placeholder="e.g. rgipt, bhu, iitk"
                     className="flex h-10 w-full max-w-xs rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   />
@@ -1019,7 +1195,7 @@ function CreateRequestModal({ open, onClose, onSuccess }: CreateRequestModalProp
             <div className="ml-0 sm:ml-11 grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-2">
                 <Label className="text-sm">Payment Method</Label>
-                <Select value={paymentMethod} onValueChange={setPaymentMethod}>
+                <Select value={paymentMethod} onValueChange={(value) => setValue("paymentMethod", value, fieldUpdateOptions)}>
                   <SelectTrigger>
                     <SelectValue placeholder="Select method..." />
                   </SelectTrigger>
@@ -1044,7 +1220,7 @@ function CreateRequestModal({ open, onClose, onSuccess }: CreateRequestModalProp
                     onChange={(e) => {
                       const val = e.target.value;
                       if (val === "" || /^\d*\.?\d*$/.test(val)) {
-                        setAmount(val);
+                        setValue("amount", val, fieldUpdateOptions);
                       }
                     }}
                     placeholder="0"
@@ -1074,7 +1250,7 @@ function CreateRequestModal({ open, onClose, onSuccess }: CreateRequestModalProp
               </div>
               <div>
                 <h3 className="font-medium">Payment Proof</h3>
-                <p className="text-sm text-muted-foreground">Upload screenshots or receipts (max 2MB each)</p>
+                <p className="text-sm text-muted-foreground">Upload screenshots or receipts (max {MAX_BONAFIDE_FILES} files, 2MB each)</p>
               </div>
             </div>
             
@@ -1168,6 +1344,14 @@ function CreateRequestModal({ open, onClose, onSuccess }: CreateRequestModalProp
 
         {/* Footer */}
         <div className="sticky bottom-0 bg-background border-t px-4 sm:px-6 py-3 sm:py-4">
+          {/* Backend-limit validation errors from the zod schema */}
+          {formErrorMessage && (
+            <div className="mb-3 flex items-center gap-2 text-xs sm:text-sm text-red-600 dark:text-red-400">
+              <AlertCircle className="h-4 w-4 flex-shrink-0" />
+              {formErrorMessage}
+            </div>
+          )}
+
           {/* Validation Summary */}
           {!isValid && (
             <div className="mb-3 sm:mb-4 p-2 sm:p-3 rounded-lg bg-muted/50 border">
@@ -1286,6 +1470,8 @@ function ManualPaymentsPageInner() {
     status: statusFilter === "ALL" ? undefined : statusFilter,
     page,
     limit: 20,
+    // /manual-payment/requests is MASTER_ADMIN-only; skip the guaranteed 403
+    enabled: isMasterAdmin,
   });
 
   // Fetch MY requests (all roles)
@@ -1427,8 +1613,8 @@ function ManualPaymentsPageInner() {
               <CardContent className="p-4">
                 <div className="flex items-center justify-between">
                   <div>
-                    <p className="text-2xl font-bold">{formatINR(stats.totalAmount)}</p>
-                    <p className="text-sm text-muted-foreground">Total Amount</p>
+                    <p className="text-2xl font-bold">{formatINR(stats.approvedAmount)}</p>
+                    <p className="text-sm text-muted-foreground">Approved Amount</p>
                   </div>
                   <IndianRupee className="h-8 w-8 text-blue-500" />
                 </div>
@@ -1628,6 +1814,7 @@ function ManualPaymentsPageInner() {
         onClose={() => setDetailsOpen(false)}
       />
       <ApproveModal
+        key={`approve-${selectedRequest?.requestId ?? "none"}`}
         request={selectedRequest}
         open={approveOpen}
         onClose={() => setApproveOpen(false)}
@@ -1635,6 +1822,7 @@ function ManualPaymentsPageInner() {
         isPending={isApproving}
       />
       <RejectModal
+        key={`reject-${selectedRequest?.requestId ?? "none"}`}
         request={selectedRequest}
         open={rejectOpen}
         onClose={() => setRejectOpen(false)}
