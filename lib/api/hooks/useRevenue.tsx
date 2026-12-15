@@ -17,14 +17,25 @@ export interface RevenueTotals {
 
 export interface RevenueByDatePoint {
   date: string; // YYYY-MM-DD
+  /** Kashiyatra + Zonals */
   revenue: number;
   count: number;
+  mainRevenue: number;
+  zonalRevenue: number;
 }
 
 export interface RevenueByPassPoint {
   passType: string;
+  group: "kashiyatra" | "zonals";
   revenue: number;
   count: number;
+}
+
+/** Kashiyatra + Zonals combined. */
+export interface OverallRevenue {
+  totalRevenue: number;
+  totalPasses: number;
+  averageOrderValue: number;
 }
 
 /** Zonals revenue, reported separately from main fest revenue. */
@@ -41,7 +52,14 @@ export interface RevenueResponse {
   revenueByDate: RevenueByDatePoint[];
   revenueByPass: RevenueByPassPoint[];
   zonals: ZonalRevenue;
+  overall: OverallRevenue;
 }
+
+const EMPTY_OVERALL: OverallRevenue = {
+  totalRevenue: 0,
+  totalPasses: 0,
+  averageOrderValue: 0,
+};
 
 const EMPTY_ZONALS: ZonalRevenue = {
   totalRevenue: 0,
@@ -88,6 +106,7 @@ export function useRevenue(options: UseRevenueOptions = {}) {
     revenueByDate: data?.revenueByDate ?? [],
     revenueByPass: data?.revenueByPass ?? [],
     zonals: data?.zonals ?? EMPTY_ZONALS,
+    overall: data?.overall ?? EMPTY_OVERALL,
     currency: data?.currency ?? "INR",
     rangeDays: data?.rangeDays ?? days,
     isLoading,

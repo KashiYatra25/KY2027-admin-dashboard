@@ -20,11 +20,11 @@ import {
   CartesianGrid,
   Tooltip,
   Cell,
+  Legend,
 } from "recharts";
 import {
   RefreshCw,
   Wallet,
-  Receipt,
   TrendingUp,
   XCircle,
   IndianRupee,
@@ -42,7 +42,9 @@ const RANGE_OPTIONS = [
 ] as const;
 
 // Palette for the pass-wise bars (cycled).
-const PASS_COLORS = ["#6366f1", "#f59e0b", "#10b981", "#ec4899", "#06b6d4"];
+const PASS_COLORS = ["#6366f1", "#f59e0b", "#10b981", "#ec4899"];
+// Zonal passes use cool blue shades so they stand apart from Kashiyatra tiers.
+const ZONAL_COLORS = ["#0ea5e9", "#38bdf8", "#0284c7", "#7dd3fc"];
 
 function formatINR(amount: number): string {
   return `₹${amount.toLocaleString("en-IN")}`;
@@ -125,6 +127,7 @@ function ChartTooltip({
       </p>
       {payload.map((entry, i) => (
         <p key={i} className="text-sm font-semibold" style={{ color: entry.color }}>
+          {payload.length > 1 && entry.name ? `${entry.name}: ` : ""}
           {formatINR(Number(entry.value) || 0)}
         </p>
       ))}
@@ -141,9 +144,8 @@ function ChartTooltip({
 
 function PaymentsPageInner() {
   const [days, setDays] = useState<number>(30);
-  const { totals, revenueByDate, revenueByPass, zonals, isLoading, isError, refetch } = useRevenue({
-    days,
-  });
+  const { totals, revenueByDate, revenueByPass, zonals, overall, isLoading, isError, refetch } =
+    useRevenue({ days });
 
   const hasTrendData = revenueByDate.some((d) => d.revenue > 0);
   const hasPassData = revenueByPass.length > 0;
@@ -159,7 +161,7 @@ function PaymentsPageInner() {
           <div>
             <h1 className="text-xl font-bold tracking-tight">Payments &amp; Revenue</h1>
             <p className="text-sm text-muted-foreground">
-              Pass sales revenue, daily trend, and tier breakdown
+              Kashiyatra + Zonals pass revenue, daily trend, and pass breakdown
             </p>
           </div>
         </div>
@@ -204,31 +206,31 @@ function PaymentsPageInner() {
           {/* Stat cards */}
           <div className="mb-8 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <StatCard
-              title="Kashiyatra Revenue"
+              title={`Total Revenue (${overall.totalPasses.toLocaleString("en-IN")} passes)`}
+              value={formatINR(overall.totalRevenue)}
+              icon={Wallet}
+              iconClassName="bg-violet-500/10 text-violet-600 dark:text-violet-400"
+              isLoading={isLoading}
+            />
+            <StatCard
+              title={`Kashiyatra Revenue (${totals.totalPurchases.toLocaleString("en-IN")} passes)`}
               value={formatINR(totals.totalRevenue)}
               icon={IndianRupee}
               iconClassName="bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
               isLoading={isLoading}
             />
             <StatCard
-              title="Kashiyatra Passes Sold"
-              value={totals.totalPurchases.toLocaleString("en-IN")}
-              icon={Receipt}
-              iconClassName="bg-indigo-500/10 text-indigo-600 dark:text-indigo-400"
-              isLoading={isLoading}
-            />
-            <StatCard
-              title="Average Order Value"
-              value={formatINR(totals.averageOrderValue)}
-              icon={TrendingUp}
-              iconClassName="bg-amber-500/10 text-amber-600 dark:text-amber-400"
-              isLoading={isLoading}
-            />
-            <StatCard
-              title={`Zonals Revenue (${zonals.totalPasses.toLocaleString("en-IN")} passes, separate)`}
+              title={`Zonals Revenue (${zonals.totalPasses.toLocaleString("en-IN")} passes)`}
               value={formatINR(zonals.totalRevenue)}
               icon={MapPin}
               iconClassName="bg-sky-500/10 text-sky-600 dark:text-sky-400"
+              isLoading={isLoading}
+            />
+            <StatCard
+              title="Average Order Value (all passes)"
+              value={formatINR(overall.averageOrderValue)}
+              icon={TrendingUp}
+              iconClassName="bg-amber-500/10 text-amber-600 dark:text-amber-400"
               isLoading={isLoading}
             />
           </div>
@@ -237,7 +239,9 @@ function PaymentsPageInner() {
           <Card className="mb-8">
             <CardHeader>
               <CardTitle>Revenue Trend</CardTitle>
-              <CardDescription>Daily pass revenue over the last {days} days</CardDescription>
+              <CardDescription>
+                Daily revenue over the last {days} days: total, Kashiyatra and Zonals
+              </CardDescription>
             </CardHeader>
             <CardContent>
               {isLoading ? (
@@ -268,12 +272,30 @@ function PaymentsPageInner() {
                       width={70}
                     />
                     <Tooltip content={<ChartTooltip labelFormatter={(l) => shortDate(String(l))} />} />
+                    <Legend wrapperStyle={{ fontSize: 12 }} />
                     <Area
                       type="monotone"
                       dataKey="revenue"
+                      name="Total"
                       stroke="#6366f1"
                       strokeWidth={2}
                       fill="url(#revGradient)"
+                    />
+                    <Area
+                      type="monotone"
+                      dataKey="mainRevenue"
+                      name="Kashiyatra"
+                      stroke="#10b981"
+                      strokeWidth={1.5}
+                      fill="none"
+                    />
+                    <Area
+                      type="monotone"
+                      dataKey="zonalRevenue"
+                      name="Zonals"
+                      stroke="#0ea5e9"
+                      strokeWidth={1.5}
+                      fill="none"
                     />
                   </AreaChart>
                 </ResponsiveContainer>
@@ -285,7 +307,7 @@ function PaymentsPageInner() {
           <Card>
             <CardHeader>
               <CardTitle>Revenue by Pass</CardTitle>
-              <CardDescription>Revenue split across pass tiers</CardDescription>
+              <CardDescription>Kashiyatra pass tiers and zonal passes</CardDescription>
             </CardHeader>
             <CardContent>
               {isLoading ? (
@@ -298,7 +320,7 @@ function PaymentsPageInner() {
                 <ResponsiveContainer width="100%" height={300}>
                   <BarChart data={revenueByPass} margin={{ top: 8, right: 8, left: 8, bottom: 0 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke="currentColor" opacity={0.1} />
-                    <XAxis dataKey="passType" tick={{ fontSize: 11 }} />
+                    <XAxis dataKey="passType" tick={{ fontSize: 10 }} interval={0} height={40} />
                     <YAxis
                       tick={{ fontSize: 11 }}
                       tickFormatter={(v) => `₹${Number(v).toLocaleString("en-IN")}`}
@@ -309,8 +331,15 @@ function PaymentsPageInner() {
                       content={<ChartTooltip />}
                     />
                     <Bar dataKey="revenue" radius={[6, 6, 0, 0]}>
-                      {revenueByPass.map((_, i) => (
-                        <Cell key={i} fill={PASS_COLORS[i % PASS_COLORS.length]} />
+                      {revenueByPass.map((p, i) => (
+                        <Cell
+                          key={p.passType}
+                          fill={
+                            p.group === "zonals"
+                              ? ZONAL_COLORS[i % ZONAL_COLORS.length]
+                              : PASS_COLORS[i % PASS_COLORS.length]
+                          }
+                        />
                       ))}
                     </Bar>
                   </BarChart>
