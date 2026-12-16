@@ -106,7 +106,20 @@ export function useRevenue(options: UseRevenueOptions = {}) {
     revenueByDate: data?.revenueByDate ?? [],
     revenueByPass: data?.revenueByPass ?? [],
     zonals: data?.zonals ?? EMPTY_ZONALS,
-    overall: data?.overall ?? EMPTY_OVERALL,
+    // Older backends don't send `overall`: derive it from the two parts.
+    overall:
+      data?.overall ??
+      (data
+        ? (() => {
+            const totalRevenue = (data.totals?.totalRevenue ?? 0) + (data.zonals?.totalRevenue ?? 0);
+            const totalPasses = (data.totals?.totalPurchases ?? 0) + (data.zonals?.totalPasses ?? 0);
+            return {
+              totalRevenue,
+              totalPasses,
+              averageOrderValue: totalPasses > 0 ? Math.round(totalRevenue / totalPasses) : 0,
+            };
+          })()
+        : EMPTY_OVERALL),
     currency: data?.currency ?? "INR",
     rangeDays: data?.rangeDays ?? days,
     isLoading,
