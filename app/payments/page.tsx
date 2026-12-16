@@ -144,8 +144,17 @@ function ChartTooltip({
 
 function PaymentsPageInner() {
   const [days, setDays] = useState<number>(30);
-  const { totals, revenueByDate, revenueByPass, zonals, overall, isLoading, isError, refetch } =
-    useRevenue({ days });
+  const {
+    totals,
+    revenueByDate,
+    revenueByPass,
+    hasZonalTrend,
+    zonals,
+    overall,
+    isLoading,
+    isError,
+    refetch,
+  } = useRevenue({ days });
 
   const hasTrendData = revenueByDate.some((d) => d.revenue > 0);
   const hasPassData = revenueByPass.length > 0;
@@ -272,7 +281,7 @@ function PaymentsPageInner() {
                       width={70}
                     />
                     <Tooltip content={<ChartTooltip labelFormatter={(l) => shortDate(String(l))} />} />
-                    <Legend wrapperStyle={{ fontSize: 12 }} />
+                    {hasZonalTrend && <Legend wrapperStyle={{ fontSize: 12 }} />}
                     <Area
                       type="monotone"
                       dataKey="revenue"
@@ -281,22 +290,26 @@ function PaymentsPageInner() {
                       strokeWidth={2}
                       fill="url(#revGradient)"
                     />
-                    <Area
-                      type="monotone"
-                      dataKey="mainRevenue"
-                      name="Kashiyatra"
-                      stroke="#10b981"
-                      strokeWidth={1.5}
-                      fill="none"
-                    />
-                    <Area
-                      type="monotone"
-                      dataKey="zonalRevenue"
-                      name="Zonals"
-                      stroke="#0ea5e9"
-                      strokeWidth={1.5}
-                      fill="none"
-                    />
+                    {hasZonalTrend && (
+                      <>
+                        <Area
+                          type="monotone"
+                          dataKey="mainRevenue"
+                          name="Kashiyatra"
+                          stroke="#10b981"
+                          strokeWidth={1.5}
+                          fill="none"
+                        />
+                        <Area
+                          type="monotone"
+                          dataKey="zonalRevenue"
+                          name="Zonals"
+                          stroke="#0ea5e9"
+                          strokeWidth={1.5}
+                          fill="none"
+                        />
+                      </>
+                    )}
                   </AreaChart>
                 </ResponsiveContainer>
               )}

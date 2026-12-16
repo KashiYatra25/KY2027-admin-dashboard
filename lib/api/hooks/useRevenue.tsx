@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback } from "react";
+import { useCallback, useMemo } from "react";
 import { useApiQuery } from "wire-axon/hooks";
 import { BACKEND_URL, sharedFeatureConfig } from "@/lib/api/constants";
 import { shouldRetryQuery } from "@/lib/api/helper/functions/query.functions";
@@ -20,15 +20,63 @@ export interface RevenueByDatePoint {
   /** Kashiyatra + Zonals */
   revenue: number;
   count: number;
-  mainRevenue: number;
-  zonalRevenue: number;
+  /** Absent when the backend is older than the zonal-trend change. */
+  mainRevenue?: number;
+  zonalRevenue?: number;
 }
 
 export interface RevenueByPassPoint {
   passType: string;
-  group: "kashiyatra" | "zonals";
+  /** Absent on older backends; derived from the name when missing. */
+  group?: "kashiyatra" | "zonals";
   revenue: number;
   count: number;
+}
+
+/** Same pass written differently ("SWARNIM" vs "Swarnim Pass") compares equal. */
+function passKey(name: string): string {
+  return name.trim().toUpperCase().replace(/\s+PASS$/, "");
+}
+
+function isZonalPass(p: RevenueByPassPoint): boolean {
+  return p.group === "zonals" || /^zonals?\b/i.test(p.passType);
+}
+
+/**
+ * Merge duplicate pass names (keeping the nicest label, i.e. the one ending in
+ * "Pass") and make sure zonals appear in the breakdown even when the backend
+ * only sent a zonal total.
+ */
+export function normalizeRevenueByPass(
+  rows: RevenueByPassPoint[],
+  zonals: { totalRevenue: number; totalPasses: number },
+): Required<RevenueByPassPoint>[] {
+  const merged = new Map<string, Required<RevenueByPassPoint>>();
+  for (const row of rows) {
+    const group = isZonalPass(row) ? "zonals" : "kashiyatra";
+    const key = `${group}:${passKey(row.passType)}`;
+    const prev = merged.get(key);
+    if (!prev) {
+      merged.set(key, { ...row, group });
+    } else {
+      merged.set(key, {
+        passType: /pass$/i.test(row.passType.trim()) ? row.passType.trim() : prev.passType,
+        group,
+        revenue: prev.revenue + row.revenue,
+        count: prev.count + row.count,
+      });
+    }
+  }
+  const result = [...merged.values()];
+  if (zonals.totalRevenue > 0 && !result.some((r) => r.group === "zonals")) {
+    result.push({
+      passType: "Zonals",
+      group: "zonals",
+      revenue: zonals.totalRevenue,
+      count: zonals.totalPasses,
+    });
+  }
+  return result.sort((a, b) => b.revenue - a.revenue);
 }
 
 /** Kashiyatra + Zonals combined. */
@@ -101,11 +149,21 @@ export function useRevenue(options: UseRevenueOptions = {}) {
 
   const refetchRevenue = useCallback(() => refetch(), [refetch]);
 
+  const zonalsData = data?.zonals ?? EMPTY_ZONALS;
+  const revenueByPass = useMemo(
+    () => normalizeRevenueByPass(data?.revenueByPass ?? [], zonalsData),
+    [data?.revenueByPass, zonalsData],
+  );
+  const revenueByDate = data?.revenueByDate ?? [];
+  // Per-day Kashiyatra/Zonals split only exists on newer backends.
+  const hasZonalTrend = revenueByDate.some((d) => typeof d.zonalRevenue === "number");
+
   return {
     totals: data?.totals ?? EMPTY_TOTALS,
-    revenueByDate: data?.revenueByDate ?? [],
-    revenueByPass: data?.revenueByPass ?? [],
-    zonals: data?.zonals ?? EMPTY_ZONALS,
+    revenueByDate,
+    revenueByPass,
+    hasZonalTrend,
+    zonals: zonalsData,
     // Older backends don't send `overall`: derive it from the two parts.
     overall:
       data?.overall ??
